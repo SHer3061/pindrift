@@ -37,6 +37,12 @@ def test_invalid_theme_is_ignored() -> None:
     assert saved["theme"] != "neon"
 
 
+def test_language_is_saved_and_validated() -> None:
+    assert prefs.save({"language": "zh"})["language"] == "zh"
+    assert prefs.save({"language": "system"})["language"] == "system"
+    assert prefs.save({"language": "fr"})["language"] == "system"
+
+
 def test_saved_file_is_valid_json() -> None:
     prefs.save({"theme": "light"})
     payload = json.loads(prefs.prefs_path().read_text(encoding="utf-8"))

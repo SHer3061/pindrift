@@ -81,7 +81,7 @@ def main(
         print(_hint(), file=sys.stderr)
         return EXIT_USAGE
 
-    api.window = window
+    api._window = window
     start_options: dict[str, object] = {"debug": False, "private_mode": True}
     if sys.platform == "win32":
         start_options["gui"] = "edgechromium"

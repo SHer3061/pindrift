@@ -65,7 +65,7 @@ def test_scan_does_not_probe(monkeypatch) -> None:
 
 def test_check_runs_as_a_job(monkeypatch) -> None:
     instance = api()
-    instance.inventory = inventory()
+    instance._inventory = inventory()
     monkeypatch.setattr(controller, "load_inventory", lambda settings: inventory())
     monkeypatch.setattr(
         controller,
@@ -91,7 +91,7 @@ def test_check_runs_as_a_job(monkeypatch) -> None:
 
 def test_write_requires_confirm(monkeypatch) -> None:
     instance = api()
-    instance.inventory = inventory()
+    instance._inventory = inventory()
     response = instance.start_write({"ids": ["test:srv"], "mode": "pin"})
     assert response["ok"] is False
     assert response["error"]["code"] == "confirm_required"
@@ -99,7 +99,7 @@ def test_write_requires_confirm(monkeypatch) -> None:
 
 def test_write_only_accepts_inventory_ids(monkeypatch) -> None:
     instance = api()
-    instance.inventory = inventory()
+    instance._inventory = inventory()
     response = instance.start_write(
         {"ids": ["other:srv"], "mode": "pin", "confirm": True}
     )
@@ -109,7 +109,7 @@ def test_write_only_accepts_inventory_ids(monkeypatch) -> None:
 
 def test_write_pins_known_ids(monkeypatch) -> None:
     instance = api()
-    instance.inventory = inventory()
+    instance._inventory = inventory()
     monkeypatch.setattr(controller, "pin", lambda specs, settings, progress=None: [])
     monkeypatch.setattr(controller, "load_inventory", lambda settings: inventory())
 
@@ -148,3 +148,14 @@ def test_unknown_job_is_reported() -> None:
     response = api().job_status("missing")
     assert response["ok"] is False
     assert response["error"]["code"] == "unknown_job"
+
+
+def test_api_exposes_no_public_state() -> None:
+    """pywebview recursively walks public non-callable attributes; keep state private."""
+    instance = api()
+    leaks = [
+        name
+        for name in dir(instance)
+        if not name.startswith("_") and not callable(getattr(instance, name))
+    ]
+    assert leaks == []

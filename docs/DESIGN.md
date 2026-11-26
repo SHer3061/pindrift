@@ -225,6 +225,17 @@ Check and write operations run as jobs in a daemon thread with progress callback
 `auto`, which executes only servers that already have a pin. `Pin` and `Approve` probe
 the selected servers but require a confirmation dialog first.
 
+pywebview walks every public non-callable attribute of the JS API object recursively.
+`PindriftApi` therefore keeps all state private (leading underscore) and exposes only
+methods; a public `window` or `inventory` attribute makes pywebview introspect the
+native window on startup, which causes severe lag and log spam. This is guarded by a
+test in `tests/test_ui_bridge.py`.
+
+The page ships an inline `I18N` table for English and Simplified Chinese. Dynamic text
+goes through `t()` and static markup through `data-i18n`. The `language` preference
+(`system`, `en`, `zh`) is resolved at load time; `system` follows the WebView locale.
+The top-bar toggle saves the new value through `save_prefs`.
+
 The page is intentionally framework-free (no Node, React, VS Code or CDN). This keeps
 the package auditable and installable with pip alone. Preferences live in
 `~/.pindrift/ui.json`, not in WebView localStorage.

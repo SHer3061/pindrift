@@ -16,6 +16,7 @@ from ..models import Severity
 from ..probe import DEFAULT_TIMEOUT
 
 THEMES = ("system", "light", "dark")
+LANGUAGES = ("system", "en", "zh")
 
 
 def prefs_path() -> Path:
@@ -30,6 +31,7 @@ def defaults() -> dict[str, Any]:
         "timeout": DEFAULT_TIMEOUT,
         "failOn": Severity.HIGH.value,
         "theme": "system",
+        "language": "system",
     }
 
 
@@ -56,6 +58,9 @@ def sanitise(payload: Any, fallback: dict[str, Any] | None = None) -> dict[str, 
     theme = payload.get("theme")
     if theme in THEMES:
         base["theme"] = theme
+    language = payload.get("language")
+    if language in LANGUAGES:
+        base["language"] = language
     return base
 
 

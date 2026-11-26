@@ -31,11 +31,11 @@ class PindriftApi:
         prefs: dict[str, Any],
         window: Any | None = None,
     ) -> None:
-        self.settings = settings
-        self.prefs = prefs
-        self.window = window
-        self.inventory = None
-        self.report = None
+        self._settings = settings
+        self._prefs = prefs
+        self._window = window
+        self._inventory = None
+        self._report = None
         self._lock = threading.Lock()
         self._jobs: dict[str, dict[str, Any]] = {}
         self._active_job: str | None = None
@@ -68,7 +68,7 @@ class PindriftApi:
     # -- settings --------------------------------------------------------------
 
     def _prefs_public(self) -> dict[str, Any]:
-        return dict(self.prefs)
+        return dict(self._prefs)
 
     def _settings_from_prefs(self, values: dict[str, Any]) -> Settings:
         return Settings(
@@ -80,11 +80,11 @@ class PindriftApi:
         )
 
     def _refresh_sources(self) -> list[SourceRow]:
-        return controller.source_rows(self.settings)
+        return controller.source_rows(self._settings)
 
     def _refresh_inventory(self):
-        self.inventory = controller.load_inventory(self.settings)
-        return self.inventory
+        self._inventory = controller.load_inventory(self._settings)
+        return self._inventory
 
     # -- bootstrap / scan ------------------------------------------------------
 
@@ -113,24 +113,24 @@ class PindriftApi:
     def _server(self, server_id: str) -> dict[str, Any]:
         if not isinstance(server_id, str) or not server_id:
             raise ValueError("server id is required")
-        if self.inventory is None:
+        if self._inventory is None:
             self._refresh_inventory()
-        assert self.inventory is not None
+        assert self._inventory is not None
         fingerprint = next(
-            (fp for fp in self.inventory.fingerprints if fp.server_id == server_id),
+            (fp for fp in self._inventory.fingerprints if fp.server_id == server_id),
             None,
         )
         if fingerprint is None:
             raise ValueError(f"unknown server {server_id!r}")
         result = None
-        if self.report is not None:
+        if self._report is not None:
             result = next(
-                (item for item in self.report.results if item.fingerprint.server_id == server_id),
+                (item for item in self._report.results if item.fingerprint.server_id == server_id),
                 None,
             )
         return present.server_row(
             fingerprint,
-            pinned=server_id in self.inventory.pinned_ids,
+            pinned=server_id in self._inventory.pinned_ids,
             result=result,
         )
 
@@ -193,8 +193,8 @@ class PindriftApi:
         return self._start_job("check", self._run_check)
 
     def _run_check(self, progress) -> dict[str, Any]:
-        report = controller.check(self.settings, progress)
-        self.report = report
+        report = controller.check(self._settings, progress)
+        self._report = report
         self._refresh_inventory()
         return present.report_payload(report)
 
@@ -219,10 +219,10 @@ class PindriftApi:
 
     def _write_job(self, mode: str, ids: list[str]) -> JobWork:
         def work(progress) -> dict[str, Any]:
-            if self.inventory is None:
+            if self._inventory is None:
                 self._refresh_inventory()
-            assert self.inventory is not None
-            by_id = {spec.server_id: spec for spec in self.inventory.specs}
+            assert self._inventory is not None
+            by_id = {spec.server_id: spec for spec in self._inventory.specs}
             specs: list[ServerSpec] = []
             for server_id in ids:
                 spec = by_id.get(server_id)
@@ -230,9 +230,9 @@ class PindriftApi:
                     raise ValueError(f"unknown server {server_id!r}")
                 specs.append(spec)
             if mode == "pin":
-                fingerprints = controller.pin(specs, self.settings, progress)
+                fingerprints = controller.pin(specs, self._settings, progress)
             else:
-                fingerprints = controller.approve(specs, self.settings, progress)
+                fingerprints = controller.approve(specs, self._settings, progress)
             self._refresh_inventory()
             return {"written": [fingerprint.server_id for fingerprint in fingerprints], "mode": mode}
 
@@ -291,12 +291,12 @@ class PindriftApi:
         return {"count": count, "lines": [present.text(line, 400) for line in lines]}
 
     def pick_file(self) -> dict[str, Any]:
-        if self.window is None:
+        if self._window is None:
             return self._fail("file dialog is unavailable", "no_window")
         try:
             import webview
 
-            result = self.window.create_file_dialog(
+            result = self._window.create_file_dialog(
                 webview.OPEN_DIALOG,
                 allow_multiple=False,
                 file_types=(
@@ -332,6 +332,11 @@ class PindriftApi:
         theme = payload.get("theme")
         if theme not in prefs_store.THEMES:
             return self._fail("invalid theme", "invalid_theme")
+        language = payload.get("language", "system")
+        if language not in prefs_store.LANGUAGES:
+            return self._fail("invalid language", "invalid_language")
+        payload = dict(payload)
+        payload["language"] = language
         if not isinstance(payload.get("dedupe"), bool) or not isinstance(
             payload.get("includeProject"), bool
         ):
@@ -340,6 +345,6 @@ class PindriftApi:
             cleaned = prefs_store.save(payload)
         except OSError as exc:
             return self._fail(str(exc), "prefs_write_failed")
-        self.prefs = cleaned
-        self.settings = self._settings_from_prefs(cleaned)
+        self._prefs = cleaned
+        self._settings = self._settings_from_prefs(cleaned)
         return self._ok({"prefs": cleaned, "needsRescan": True})

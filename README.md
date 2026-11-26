@@ -78,6 +78,8 @@ package also installs `pindrift-gui` for launching from a desktop shortcut.
   executing a server.
 - **Sources** shows built-in and manually registered config files and lets you add,
   remove or test a custom path.
+- **中文/EN** in the top bar (or Settings → Language) switches the whole interface
+  between English and Simplified Chinese. `system` follows the WebView locale.
 - The UI is a local HTML document inside the WebView. It does not open a socket,
   start a browser, load a CDN, or make an update check.
 
