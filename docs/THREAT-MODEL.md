@@ -41,6 +41,10 @@ phrasing addressed to the model rather than to a human (`do not tell the user`,
 
 Severity: **critical** for hidden characters, **high** for instruction phrasing.
 
+Every channel that prints or renders server-derived text — reports, SARIF, the desktop
+UI and hook warnings on stderr — passes it through `differ.visible()` first. A hidden
+character cannot reach a terminal or a viewer by bypassing the report renderer.
+
 ### Rug pull — silent redefinition after approval
 
 The server launches identically, runs identical code, and returns a different tool
@@ -66,13 +70,15 @@ parameter; `readOnlyHint` flipped to `false`.
 ### Launch definition change
 
 Different command, different arguments, different environment key set, different
-transport.
+transport, or a different set of HTTP header keys.
 
 Detected through: `config_hash`, with arguments and environment keys reported
-individually so the diff is readable.
+individually so the diff is readable. A change confined to the hash — most commonly
+a header key appearing or disappearing — is reported as `config_changed`; header
+*values* are never stored, only their names.
 
-Severity: **high** for command and arguments, **medium** for environment keys and
-transport.
+Severity: **high** for command and arguments, **medium** for environment keys,
+transport and configuration hash changes.
 
 ### Artifact swap
 
@@ -82,15 +88,26 @@ Detected through: sha256 of the resolved script or source tree.
 
 Severity: **high**.
 
+### Agent skills are monitored
+
+Agent skills are instruction documents, not MCP servers, so they have their own
+fingerprint model and their own pin store (`~/.pindrift/skills.json`). pindrift scans
+the skill directories of DSH (`~/.dsh/skills`), WorkBuddy, CodeBuddy, Claude and a
+shared `~/.agents/skills`; a skill exposed through several clients by symlink is
+counted once (deduplicated by real path), while two clients with the same directory
+name but different real directories are distinct skills. pindrift hashes the whole
+skill tree (`SKILL.md`, `scripts/`, `references/`) and detects a change, a removed
+skill, and an unreadable skill (reported as `unknown`, never clean).
+
+Instruction-like phrasing inside a skill is **not** treated as prompt injection: a
+skill is an instruction document by design. Hidden characters, credential paths,
+suspicious URLs and encoded blobs in a skill still fire. YAML-only configs (Goose,
+DSH/Cordis) remain listed as `unsupported` and are not parsed.
+
+Severity: **high** for changed files, **medium** for metadata changes or a missing
+skill, graded by content heuristics for risky text.
+
 ## Not detected — read this section
-
-### Agent skills, including DSH, are not monitored yet
-
-The positioning mentions agent skills, but current discovery only covers MCP server
-configs. DSH has no MCP config on a stock install; its tools are Cordis plugins and its
-skills live under `~/.dsh/skills/*/SKILL.md`. A separate skill fingerprint model is
-planned. YAML-only configs (Goose, DSH/Cordis, Continue's YAML form) are listed as
-`unsupported` rather than parsed. None of these are reported as clean.
 
 ### A server that lies about its own manifest
 
@@ -172,8 +189,9 @@ terms.
 
 **Coverage gaps are stated, not implied.** YAML-only configs (Goose, DSH/Cordis,
 Continue's YAML form) are listed as `unsupported`; DSH has no MCP server config on a
-stock install and its agent skills are not fingerprinted yet. None of those are
-treated as "no servers found" or as a clean result. WorkBuddy's `connectors/` template
+stock install; its skills are fingerprinted along with WorkBuddy's, CodeBuddy's and
+Claude's skill directories. None of those are treated as "no servers found" or as
+a clean result. WorkBuddy's `connectors/` template
 library is excluded on purpose because it is a catalog of disabled entries, not the
 active configuration.
 
@@ -203,3 +221,12 @@ This is tested. If you find a path where a secret reaches disk, that is a securi
 packages is therefore not attempted, and the resulting `npx` fingerprints are weaker
 than local ones — the package can resolve differently tomorrow. This limitation is
 recorded in the artifact note rather than hidden.
+
+**Release artifacts are not code-signed.** The Windows launchers generated at install
+time (`pindrift.exe` / `pindrift-gui.exe`) carry no Authenticode signature, and the
+PyPI release workflow does not sign them. Windows SmartScreen may therefore warn on
+first launch. That warning means a publisher signature is missing, not that tampering
+was detected; confirm the package came from PyPI or this repository before continuing.
+The HMAC signature in `trust.py` signs baseline files, not code, and provides no code
+authenticity. Adding code signing requires an EV certificate and a signing step in
+`release.yml`; neither is in place.

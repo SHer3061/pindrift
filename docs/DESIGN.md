@@ -181,6 +181,10 @@ is what keeps pin files written before aliases existed resolving to the same ser
 Both objects are part of the signed document, so an alias cannot be added or redirected
 without invalidating the signature.
 
+Because a human may hand-edit this file, entries with a wrong field type are read
+defensively: list fields that are not lists, schema objects that are not objects and
+non-numeric file counts fall back to empty or zero values instead of crashing a scan.
+
 Environment values are never stored — only key names. Command-line arguments pass
 through `redact_arg` first.
 
@@ -252,6 +256,29 @@ the package auditable and installable with pip alone. Preferences live in
   `INSTRUCTION_PHRASES` or `SENSITIVE_PATH_PATTERNS`, plus a test with a real sample.
 * **New output format**: add a renderer in `report` and a choice in the CLI.
 
+## Agent skills
+
+Skills are a separate entity from MCP servers. A skill is a `SKILL.md` file plus an
+optional `scripts/` and `references/` tree; treating it as a server would misuse
+`transport`, `tools_hash` and the SARIF `server` field. So skills get their own
+`SkillFingerprint`, their own compare function (`differ.compare_skills`) and their own
+pin store at `~/.pindrift/skills.json`. Keeping the file separate is deliberate: the
+HMAC signature on `pins.json` covers the whole document, so adding a top-level key
+would either invalidate every signed baseline or silently turn signed baselines into
+"no skills".
+
+`skills.py` discovers `~/.dsh/skills/*/SKILL.md`, parses a small whitelist of YAML
+frontmatter scalars by hand (no YAML dependency), and hashes the whole directory with
+the existing `fingerprint.hash_tree()`. Frontmatter and body feed `detect.analyse_text`,
+but with `instruction_phrases=False`: a skill is an instruction document by design, so
+"必须先" is normal prose there, while hidden characters, credential paths, suspicious
+URLs and encoded blobs still fire. The skill body stays in memory for analysis and is
+never written to disk.
+
+The CLI exposes `skills scan/pin/check`; the desktop UI exposes a Skills page with the
+same plain-language help as the other pages. The pre-tool-call hook deliberately has no
+skill path: a skill is not on the tool-call path.
+
 ## Known weaknesses
 
 * npm and PyPI targets are not version-resolved, because resolving requires network
@@ -262,8 +289,9 @@ the package auditable and installable with pip alone. Preferences live in
 * YAML-only clients (Goose, DSH/Cordis, Continue's YAML config) are listed as
   `unsupported` rather than parsed. A YAML parser is not worth a runtime dependency;
   they are not silently treated as absent.
-* DSH has no MCP server config. Its tools are Cordis plugins and its agent skills are
-  not fingerprinted yet; see the planned skill model.
+* DSH has no MCP server config; its tools are Cordis plugins. Its agent skills are
+  fingerprinted through a separate path (see "Agent skills" below), as are WorkBuddy,
+  CodeBuddy and Claude skill trees.
 * Two pinned servers that share a name cannot be told apart by the name fallback.
   Remove the last recorded alias of one and its pin can still be orphaned; re-pin
   after that change, or give distinct servers distinct names.

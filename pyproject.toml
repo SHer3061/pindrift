@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pindrift"
-version = "0.2.0"
+version = "0.3.0"
 description = "Continuous drift monitoring for MCP servers and agent skills. Scan once, pin the manifest, detect silent redefinition."
 readme = "README.md"
 requires-python = ">=3.10"

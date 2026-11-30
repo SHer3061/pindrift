@@ -11,8 +11,9 @@ check a server once before install; `pindrift` pins the state a human approved a
 compares against that pin on every run.
 
 MCP client discovery, pinning and drift reports are implemented. Agent-skill
-fingerprinting (including DSH's `SKILL.md` trees) is planned but not implemented; do not
-describe it as covered.
+fingerprinting is implemented as its own `SkillFingerprint` model with a separate
+`skills.json` store. The DSH, WorkBuddy, CodeBuddy, Claude and shared `~/.agents/skills`
+directories are scanned; a symlinked duplicate is deduplicated by real path.
 
 The single case that justifies the whole project: a server whose config file and code
 are byte-identical but whose runtime tool manifest has changed. Everything is built
@@ -49,7 +50,8 @@ These are not preferences. Breaking one is a bug, not a style choice.
 ```
 src/pindrift/
   models.py       dataclasses: ToolManifest, Artifact, ServerFingerprint, Finding,
-                  ServerResult, State, Severity. Serialisation is explicit, not asdict().
+                  ServerResult, State, Severity, SkillFingerprint, SkillResult.
+                  Serialisation is explicit, not asdict().
   discover.py     find + parse client configs into ServerSpec. Tolerant: an unreadable
                   file is reported, never fatal. Reads with utf-8-sig (BOM tolerance).
   jsoncfg.py      strip JSONC comments and trailing commas without a dependency.
@@ -62,7 +64,9 @@ src/pindrift/
   detect.py       content heuristics (hidden chars, injection phrasing, credential
                   paths, URLs, encoded blobs), diff_lines(), redact_arg().
   differ.py       compare(pin, current) -> ServerResult with graded Findings.
-  store.py        ~/.pindrift/pins.json, atomic write via os.replace.
+  store.py        ~/.pindrift/pins.json and skills.json, atomic write via os.replace.
+  skills.py       discover DSH SKILL.md trees, parse minimal frontmatter (no YAML
+                  dependency), hash the whole skill directory, run content heuristics.
   trust.py        HMAC-SHA256 signing for shared baselines; key from env or trust.key.
   report.py       text / JSON / SARIF renderers.
   cli.py          argparse subcommands, exit codes.

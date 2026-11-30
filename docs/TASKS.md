@@ -173,7 +173,12 @@ required fields (no network, no schema download — assert the shape directly).
 
 ---
 
-## T7 — agent-skill fingerprinting (DSH included)
+## T7 — agent-skill fingerprinting (DSH included) — DSH scope done
+
+**Status (2026-11-27).** DSH skills are implemented: separate `SkillFingerprint` and
+`skills.json`, `skills scan/pin/check`, SARIF rules and a desktop Skills page, with
+`tests/test_skills.py` covering the acceptance criteria. WorkBuddy / CodeBuddy / Claude
+skill directories from the original Scope remain open.
 
 **Why.** MCP discovery now covers the client configs listed in `README.md`, including
 WorkBuddy and CodeBuddy. DSH has no MCP config: its tools are Cordis plugins and its
