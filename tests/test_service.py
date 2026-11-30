@@ -61,6 +61,46 @@ def test_selection_errors_are_explicit() -> None:
         service.select([spec()], ["absent"])
 
 
+def test_select_deduplicates_repeated_tokens() -> None:
+    item = spec()
+    selected = service.select([item], ["srv", "test:srv"])
+    assert len(selected) == 1
+
+
+def test_cli_unpin_and_validation(capsys) -> None:
+    from pindrift import cli
+
+    item = spec()
+    store.put(build(item))
+    assert "test:srv" in store.pinned_ids()
+
+    assert cli.main(["unpin", "test:srv"]) == 0
+    assert "test:srv" not in store.pinned_ids()
+    assert "unpinned test:srv" in capsys.readouterr().out
+
+    assert cli.main(["check", "--timeout", "0"]) == cli.EXIT_USAGE
+    assert cli.main(["watch", "--interval", "0"]) == cli.EXIT_USAGE
+
+
+def test_limited_check_does_not_mark_other_pins_as_missing(monkeypatch) -> None:
+    alpha = ServerSpec(
+        client="test", name="alpha", transport="stdio", command="node",
+        args=["a.js"], source_path="/tmp/mcp.json",
+    )
+    beta = ServerSpec(
+        client="test", name="beta", transport="stdio", command="node",
+        args=["b.js"], source_path="/tmp/mcp.json",
+    )
+    store.put_many([build(alpha), build(beta)])
+    monkeypatch.setattr(service, "load_specs", lambda **_: ([alpha, beta], [], []))
+
+    report = service.scan(service.ScanOptions(probe="none", wanted=["test:alpha"]))
+
+    assert [r.fingerprint.server_id for r in report.results] == ["test:alpha"]
+    assert all(r.state != State.MISSING for r in report.results)
+    assert report.exit_code == 0
+
+
 def test_scan_keeps_source_errors(monkeypatch) -> None:
     monkeypatch.setattr(
         service,

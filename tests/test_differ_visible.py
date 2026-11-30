@@ -25,3 +25,7 @@ def test_bidi_control_is_rendered() -> None:
 
 def test_newlines_become_spaces() -> None:
     assert visible("a\nb") == "a b"
+
+
+def test_soft_hyphen_is_rendered() -> None:
+    assert visible("a\u00adb") == "a\\u00adb"

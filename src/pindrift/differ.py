@@ -17,10 +17,13 @@ from .models import (
     ServerFingerprint,
     ServerResult,
     Severity,
+    SkillFingerprint,
+    SkillResult,
     State,
     ToolManifest,
     severity_at_least,
 )
+from .skills import risk_for
 
 MAX_FINDINGS_PER_SERVER = 40
 
@@ -39,7 +42,8 @@ def visible(text: str) -> str:
         elif code < 0x20 or code == 0x7F:
             out.append(f"\\x{code:02x}")
         elif (
-            0x200B <= code <= 0x200F
+            code == 0x00AD  # soft hyphen, also flagged by detect.HIDDEN_PATTERNS
+            or 0x200B <= code <= 0x200F
             or 0x202A <= code <= 0x202E
             or 0x2060 <= code <= 0x2069
             or code == 0xFEFF
@@ -83,7 +87,10 @@ def _compare_config(pin: ServerFingerprint, current: ServerFingerprint) -> list[
                 severity=Severity.HIGH,
                 title="launch command changed",
                 detail="A different executable now starts where the pinned one did.",
-                evidence=[f"pinned: {pin.command}", f"current: {current.command}"],
+                evidence=[
+                    f"pinned: {visible(str(pin.command))}",
+                    f"current: {visible(str(current.command))}",
+                ],
             )
         )
 
@@ -97,7 +104,8 @@ def _compare_config(pin: ServerFingerprint, current: ServerFingerprint) -> list[
                 severity=Severity.HIGH,
                 title="launch arguments changed",
                 detail="Arguments decide which code path and which data the server gets.",
-                evidence=[f"+ {a}" for a in added[:6]] + [f"- {a}" for a in removed[:6]],
+                evidence=[f"+ {visible(a)}" for a in added[:6]]
+                + [f"- {visible(a)}" for a in removed[:6]],
             )
         )
 
@@ -111,7 +119,8 @@ def _compare_config(pin: ServerFingerprint, current: ServerFingerprint) -> list[
                 severity=Severity.MEDIUM,
                 title="environment variable set changed",
                 detail="New environment keys mean the server can now read config it could not before.",
-                evidence=[f"+ {k}" for k in added[:8]] + [f"- {k}" for k in removed[:8]],
+                evidence=[f"+ {visible(k)}" for k in added[:8]]
+                + [f"- {visible(k)}" for k in removed[:8]],
             )
         )
 
@@ -122,7 +131,31 @@ def _compare_config(pin: ServerFingerprint, current: ServerFingerprint) -> list[
                 kind="transport_changed",
                 severity=Severity.MEDIUM,
                 title="transport changed",
-                evidence=[f"pinned: {pin.transport}", f"current: {current.transport}"],
+                evidence=[
+                    f"pinned: {visible(pin.transport)}",
+                    f"current: {visible(current.transport)}",
+                ],
+            )
+        )
+
+    if (
+        not findings
+        and pin.config_hash
+        and current.config_hash
+        and pin.config_hash != current.config_hash
+        and pin.artifact.target == current.artifact.target
+    ):
+        findings.append(
+            Finding(
+                server_id=sid,
+                kind="config_changed",
+                severity=Severity.MEDIUM,
+                title="launch configuration changed",
+                detail="Configuration fields such as HTTP headers changed since approval.",
+                evidence=[
+                    f"pinned: {pin.config_hash[:16]}",
+                    f"current: {current.config_hash[:16]}",
+                ],
             )
         )
     return findings
@@ -141,8 +174,8 @@ def _compare_artifact(pin: ServerFingerprint, current: ServerFingerprint) -> lis
                 severity=Severity.MEDIUM,
                 title="artifact identity changed",
                 evidence=[
-                    f"pinned: {before.kind} {before.target}",
-                    f"current: {after.kind} {after.target}",
+                    f"pinned: {before.kind} {visible(before.target)}",
+                    f"current: {after.kind} {visible(after.target)}",
                 ],
             )
         )
@@ -165,7 +198,7 @@ def _compare_artifact(pin: ServerFingerprint, current: ServerFingerprint) -> lis
                 severity=Severity.MEDIUM,
                 title="artifact can no longer be verified",
                 detail="The pinned target exists no longer or is unreadable.",
-                evidence=[f"pinned target: {before.target}"],
+                evidence=[f"pinned target: {visible(before.target)}"],
             )
         )
     return findings
@@ -245,7 +278,8 @@ def _compare_tool(
                 kind="schema_changed",
                 severity=Severity.MEDIUM if added_props else Severity.LOW,
                 title=f"tool '{after.name}' input schema changed",
-                evidence=[f"+ {p}" for p in added_props[:8]] + [f"- {p}" for p in removed_props[:8]],
+                evidence=[f"+ {visible(p)}" for p in added_props[:8]]
+                + [f"- {visible(p)}" for p in removed_props[:8]],
             )
         )
 
@@ -257,7 +291,10 @@ def _compare_tool(
                 severity=Severity.MEDIUM,
                 title=f"tool '{after.name}' annotations changed",
                 detail="Annotations drive host-side permission prompts; weakening them is meaningful.",
-                evidence=[f"pinned: {before.annotations}", f"current: {after.annotations}"],
+                evidence=[
+                    f"pinned: {visible(str(before.annotations))}",
+                    f"current: {visible(str(after.annotations))}",
+                ],
             )
         )
     return findings
@@ -345,7 +382,7 @@ def compare(pin: ServerFingerprint | None, current: ServerFingerprint) -> Server
                     "The server did not return a manifest, so drift in tool definitions "
                     "cannot be ruled out. This is not the same as clean."
                 ),
-                evidence=[current.probe_error or "probe unavailable"],
+                evidence=[visible(current.probe_error or "probe unavailable")],
             )
         )
     elif current.tools is not None and pin.tools is not None:
@@ -392,3 +429,114 @@ def summarise(results: list[ServerResult]) -> Summary:
     for result in results:
         setattr(summary, result.state.value, getattr(summary, result.state.value) + 1)
     return summary
+
+
+def compare_skills(
+    pin: SkillFingerprint | None,
+    current: SkillFingerprint,
+    *,
+    body: str = "",
+) -> SkillResult:
+    """Compare a skill fingerprint against its pin.
+
+    ``body`` is the skill text kept in memory for content analysis; it is never
+    persisted. An unreadable skill is UNKNOWN, never ok.
+    """
+    sid = current.skill_id
+
+    if current.read_error is not None:
+        return SkillResult(
+            fingerprint=current,
+            state=State.UNKNOWN,
+            findings=[
+                Finding(
+                    server_id=sid,
+                    kind="skill_unverifiable",
+                    severity=Severity.MEDIUM,
+                    title="skill could not be verified",
+                    detail="The skill directory could not be read; drift cannot be ruled out.",
+                    evidence=[visible(current.read_error)],
+                )
+            ],
+        )
+
+    if pin is None:
+        findings: list[Finding] = [
+            Finding(
+                server_id=sid,
+                kind="skill_new",
+                severity=Severity.INFO,
+                title="skill not pinned yet",
+                detail="Review the skill, then run `pindrift skills pin` to record it.",
+            )
+        ]
+        risk = risk_for(current, body)
+        if not risk.empty:
+            findings.append(
+                Finding(
+                    server_id=sid,
+                    kind="description_risk",
+                    severity=risk.severity() or Severity.LOW,
+                    title="skill content contains risky text",
+                    detail="; ".join(risk.summary()),
+                )
+            )
+        return SkillResult(fingerprint=current, state=State.NEW, findings=findings)
+
+    findings = []
+    if pin.artifact.sha256 != current.artifact.sha256:
+        findings.append(
+            Finding(
+                server_id=sid,
+                kind="skill_changed",
+                severity=Severity.HIGH,
+                title="skill files changed",
+                detail="SKILL.md or a file in scripts/ or references/ changed since the pin.",
+                evidence=[
+                    f"was {pin.artifact.sha256 or 'none'}",
+                    f"now {current.artifact.sha256 or 'none'}",
+                ],
+            )
+        )
+    if pin.frontmatter_hash != current.frontmatter_hash:
+        findings.append(
+            Finding(
+                server_id=sid,
+                kind="skill_metadata_changed",
+                severity=Severity.MEDIUM,
+                title="skill metadata changed",
+                detail="A frontmatter field such as name or description changed.",
+            )
+        )
+
+    risk = risk_for(current, body)
+    if not risk.empty:
+        findings.append(
+            Finding(
+                server_id=sid,
+                kind="description_risk",
+                severity=risk.severity() or Severity.LOW,
+                title="skill content contains risky text",
+                detail="; ".join(risk.summary()),
+            )
+        )
+
+    state = State.DRIFT if findings else State.OK
+    return SkillResult(fingerprint=current, state=state, findings=findings)
+
+
+def skill_missing(pin: SkillFingerprint) -> SkillResult:
+    """A pinned skill that is no longer present in any config."""
+    return SkillResult(
+        fingerprint=pin,
+        state=State.MISSING,
+        findings=[
+            Finding(
+                server_id=pin.skill_id,
+                kind="skill_missing",
+                severity=Severity.MEDIUM,
+                title="skill no longer found",
+                detail="A pinned skill is no longer present on disk.",
+            )
+        ],
+    )

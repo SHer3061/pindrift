@@ -17,8 +17,8 @@ from ..capability import FACET_BY_NAME, infer_capabilities, server_capabilities
 from ..detect import analyse_text
 from ..differ import Summary, visible
 from ..discover import SourceError
-from ..models import Finding, ServerFingerprint, ServerResult
-from .controller import Inventory, SourceRow
+from ..models import Finding, ServerFingerprint, ServerResult, SkillFingerprint, SkillResult
+from .controller import Inventory, SkillInventory, SourceRow
 
 TEXT_LIMIT = 600
 EVIDENCE_LIMIT = 20
@@ -208,3 +208,49 @@ def bootstrap_payload(
     }
     payload["prefs"] = prefs
     return payload
+
+
+# -- Agent skills -------------------------------------------------------------
+
+
+def skill_row(
+    fingerprint: SkillFingerprint,
+    *,
+    pinned: bool,
+    result: SkillResult | None = None,
+) -> dict[str, Any]:
+    return {
+        "id": fingerprint.skill_id,
+        "name": text(fingerprint.name or fingerprint.skill_id, 160),
+        "description": text(fingerprint.description, 600),
+        "client": text(fingerprint.client, 80),
+        "path": text(fingerprint.path, 500),
+        "state": result.state.value if result else None,
+        "pinned": pinned,
+        "files": fingerprint.artifact.files,
+        "sha256": fingerprint.artifact.sha256,
+        "readError": text(fingerprint.read_error, 400) if fingerprint.read_error else None,
+        "findings": [
+            {
+                "kind": finding.kind,
+                "severity": finding.severity.value,
+                "title": text(finding.title, 200),
+                "detail": text(finding.detail),
+                "evidence": [text(item, 400) for item in finding.evidence[:EVIDENCE_LIMIT]],
+            }
+            for finding in (result.findings if result else [])
+        ],
+    }
+
+
+def skill_payload(inventory: SkillInventory, results: dict[str, SkillResult]) -> dict[str, Any]:
+    rows: list[dict[str, Any]] = []
+    for fingerprint in inventory.fingerprints:
+        rows.append(
+            skill_row(
+                fingerprint,
+                pinned=fingerprint.skill_id in inventory.pinned_ids,
+                result=results.get(fingerprint.skill_id),
+            )
+        )
+    return {"skills": rows}

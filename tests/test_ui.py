@@ -72,6 +72,26 @@ def test_pin_writes_to_the_store(monkeypatch) -> None:
     assert store.get(fingerprints[0].server_id) is not None
 
 
+def test_test_source_matches_by_id_not_client(tmp_path: Path) -> None:
+    from pindrift import sources
+
+    first = tmp_path / "first.json"
+    second = tmp_path / "second.json"
+    first.write_text('{"mcpServers": {}}', encoding="utf-8")
+    second.write_text('{"mcpServers": {"s": {"command": "node"}}}', encoding="utf-8")
+    first_source = sources.add(client="shared", path=str(first))
+    second_source = sources.add(client="shared", path=str(second))
+
+    count, lines = controller.test_source(second_source.id)
+
+    assert first_source.id != second_source.id
+    assert count == 1
+    assert str(second) in "\n".join(lines)
+    # A client name is not a unique identifier and must not pick one of many.
+    _, ambiguous = controller.test_source("shared")
+    assert "no source matched" in ambiguous[0]
+
+
 def test_custom_source_appears_in_source_rows(tmp_path: Path) -> None:
     from pindrift import sources
 

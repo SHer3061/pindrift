@@ -19,7 +19,7 @@ from ..discover import (
     unsupported_sources,
     user_config_sources,
 )
-from ..models import ServerFingerprint, Severity
+from ..models import ServerFingerprint, Severity, SkillFingerprint, SkillResult
 from ..probe import DEFAULT_TIMEOUT
 
 
@@ -205,7 +205,7 @@ def test_source(identifier: str) -> tuple[int, list[str]]:
         (
             item
             for item in sources.load()
-            if identifier in (item.id, str(item.path), item.client)
+            if identifier in (item.id, str(item.path))
         ),
         None,
     )
@@ -218,3 +218,33 @@ def test_source(identifier: str) -> tuple[int, list[str]]:
     if error:
         lines.append(f"{error.level}: {error.message}")
     return len(specs), lines
+
+
+# -- Agent skills -------------------------------------------------------------
+
+
+@dataclass
+class SkillInventory:
+    fingerprints: list[SkillFingerprint]
+    pinned_ids: set[str]
+    results: dict[str, SkillResult]
+
+
+def load_skill_inventory() -> SkillInventory:
+    """Discover skills and combine them with saved pins and latest results."""
+    pairs, _ = service.load_skills()
+    fingerprints, _ = service.fingerprint_skills(pairs)
+    payload = store.load_skills()
+    return SkillInventory(
+        fingerprints=fingerprints,
+        pinned_ids=set(payload.get("skills", {}).keys()),
+        results={},
+    )
+
+
+def check_skills(ids: list[str] | None = None) -> service.SkillScanReport:
+    return service.scan_skills(wanted=ids or None)
+
+
+def pin_skills(ids: list[str]) -> list[SkillFingerprint]:
+    return service.pin_skills(ids)

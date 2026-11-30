@@ -25,6 +25,24 @@ def build_html() -> str:
     )
 
 
+def _set_windows_app_id() -> None:
+    """Bind the taskbar button to our icon instead of the python launcher's.
+
+    Windows picks the taskbar icon from the process AppUserModelID, not from the
+    WinForms window Icon that pywebview sets. Without an explicit id the process
+    inherits the launcher executable's icon. Setting it must happen before any
+    window is shown.
+    """
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "pindrift.gui.desktop.v1"
+        )
+    except Exception:  # noqa: BLE001, S110 - best effort; never block the UI
+        pass
+
+
 def _hint() -> str:
     return (
         "Install the desktop extra, then retry:\n"
@@ -47,6 +65,9 @@ def main(
         print(_hint(), file=sys.stderr)
         return EXIT_USAGE
 
+    if sys.platform == "win32":
+        _set_windows_app_id()
+
     values = prefs_store.load()
     if root is not None:
         values["root"] = str(root.expanduser())
@@ -66,6 +87,7 @@ def main(
 
     # The page is passed as a string, so pywebview never needs a file:// URL or a
     # loopback server. No remote URLs exist in the HTML either.
+    icon = files("pindrift.ui.web") / "icon.ico"
     try:
         window = webview.create_window(
             "pindrift",
@@ -85,6 +107,9 @@ def main(
     start_options: dict[str, object] = {"debug": False, "private_mode": True}
     if sys.platform == "win32":
         start_options["gui"] = "edgechromium"
+        # The EdgeChromium backend loads this via System.Drawing.Icon, which needs
+        # an ICO container rather than a bare PNG.
+        start_options["icon"] = str(icon)
 
     try:
         webview.start(**start_options)

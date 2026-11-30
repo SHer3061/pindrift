@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 from .models import Severity
 
@@ -142,8 +142,14 @@ def _is_suspicious_url(url: str) -> bool:
     return host in SHORTENER_HOSTS
 
 
-def analyse_text(text: str) -> ContentRisk:
-    """Run every heuristic against a blob of text."""
+def analyse_text(text: str, *, instruction_phrases: bool = True) -> ContentRisk:
+    """Run every heuristic against a blob of text.
+
+    ``instruction_phrases=False`` is for agent skills: a skill is itself an
+    instruction document, so phrases like "必须先" or "silently" are expected
+    there and must not be reported as prompt injection. Hidden characters,
+    credential paths, suspicious URLs and encoded blobs still apply.
+    """
     risk = ContentRisk()
     if not text:
         return risk
@@ -154,10 +160,11 @@ def analyse_text(text: str) -> ContentRisk:
             snippet = text[max(0, match.start() - 20) : match.end() + 20]
             risk.hidden.append(f"{label} near {snippet!r}")
 
-    lowered = text.lower()
-    for phrase in INSTRUCTION_PHRASES:
-        if phrase in lowered:
-            risk.instructions.append(phrase)
+    if instruction_phrases:
+        lowered = text.lower()
+        for phrase in INSTRUCTION_PHRASES:
+            if phrase in lowered:
+                risk.instructions.append(phrase)
 
     for label, pattern in SENSITIVE_PATH_PATTERNS:
         if pattern.search(text):
@@ -204,6 +211,11 @@ def diff_lines(old: str, new: str) -> tuple[list[str], list[str]]:
     return added, removed
 
 
+_SENSITIVE_NAME_RE = re.compile(
+    r"(key|token|secret|passwd|password|credential|auth)", re.IGNORECASE
+)
+
+
 def redact_arg(arg: str) -> str:
     """Mask likely secrets in command-line arguments before anything is persisted.
 
@@ -212,10 +224,7 @@ def redact_arg(arg: str) -> str:
     """
     if "=" in arg:
         key, _, value = arg.partition("=")
-        sensitive = re.search(
-            r"(key|token|secret|passwd|password|credential|auth)", key, re.IGNORECASE
-        )
-        if sensitive and value:
+        if _SENSITIVE_NAME_RE.search(key) and value:
             return f"{key}=<redacted:{len(value)}>"
     if re.match(r"^(sk-|ghp_|gho_|github_pat_|xox[baprs]-|AKIA|AIza)", arg):
         return f"<redacted:{len(arg)}>"
@@ -226,3 +235,34 @@ def redact_arg(arg: str) -> str:
         if has_digit and has_upper and has_lower:
             return f"<redacted:{len(arg)}>"
     return arg
+
+
+def redact_url(url: str) -> str:
+    """Mask userinfo and sensitive query parameters in a URL before persistence."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+
+    netloc = parts.netloc
+    if "@" in netloc:
+        userinfo, _, hostport = netloc.rpartition("@")
+        if ":" in userinfo:
+            user, _, secret = userinfo.partition(":")
+            netloc = f"{user}:<redacted:{len(secret)}>@{hostport}"
+        else:
+            netloc = f"<redacted:{len(userinfo)}>@{hostport}"
+
+    query = parts.query
+    if query:
+        pairs = parse_qsl(query, keep_blank_values=True)
+        redacted_pairs = [
+            (
+                k,
+                f"<redacted:{len(v)}>" if v and _SENSITIVE_NAME_RE.search(k) else v,
+            )
+            for k, v in pairs
+        ]
+        query = urlencode(redacted_pairs)
+
+    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))

@@ -196,7 +196,26 @@ def _run_check(args: argparse.Namespace) -> tuple[list[ServerResult], int]:
 
 def cmd_check(args: argparse.Namespace) -> int:
     _, code = _run_check(args)
-    return code
+    if not getattr(args, "skills", False):
+        return code
+    if args.format == "sarif":
+        print(
+            "pindrift: --skills cannot be combined with --format sarif",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    report = service.scan_skills(fail_on=Severity(args.fail_on))
+    ok = sum(1 for r in report.results if r.state.value == "ok")
+    drift = sum(1 for r in report.results if r.state.value == "drift")
+    print()
+    print(f"--- agent skills: {len(report.results)} found, {ok} ok, {drift} drift")
+    for result in report.results:
+        if result.state.value == "ok":
+            continue
+        print(f"  {result.fingerprint.skill_id} [{result.state.value}]")
+        for finding in result.findings:
+            print(f"    [{finding.severity.value}] {finding.kind}: {finding.title}")
+    return max(code, report.exit_code)
 
 
 def cmd_approve(args: argparse.Namespace) -> int:
@@ -204,6 +223,7 @@ def cmd_approve(args: argparse.Namespace) -> int:
     if not args.all:
         specs = _select(specs, args.servers)
     if not specs:
+        print("no MCP servers found to approve", file=sys.stderr)
         return EXIT_USAGE
 
     for spec in specs:
@@ -227,9 +247,49 @@ def cmd_approve(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_unpin(args: argparse.Namespace) -> int:
+    payload = store.load()
+    aliases = store.alias_map(payload)
+    pinned = set(payload.get("pins") or {})
+    if not pinned:
+        print("no pins to remove", file=sys.stderr)
+        return EXIT_USAGE
+
+    targets: list[str] = []
+    for token in args.servers:
+        if token in pinned:
+            targets.append(token)
+        elif token in aliases and aliases[token] in pinned:
+            targets.append(aliases[token])
+        else:
+            matches = sorted(
+                sid
+                for sid in pinned
+                if sid.partition(":")[2] == token or token.lower() in sid.lower()
+            )
+            if not matches:
+                print(f"pindrift: no pinned server matched {token!r}", file=sys.stderr)
+                return EXIT_USAGE
+            if len(matches) > 1:
+                print(
+                    f"pindrift: {token!r} is ambiguous, matched: {', '.join(matches)}",
+                    file=sys.stderr,
+                )
+                return EXIT_USAGE
+            targets.append(matches[0])
+
+    for server_id in dict.fromkeys(targets):
+        if store.drop(server_id):
+            print(f"unpinned {server_id}")
+    return EXIT_OK
+
+
 def cmd_caps(args: argparse.Namespace) -> int:
     specs = _load_specs(args, store.alias_map(store.load()))
     specs = _select(specs, args.servers)
+    if not specs:
+        print("No MCP servers found.")
+        return EXIT_OK
     for spec in specs:
         fp = service.fingerprint_spec(
             spec, do_probe=not args.no_probe, timeout=args.timeout
@@ -255,6 +315,9 @@ def cmd_caps(args: argparse.Namespace) -> int:
 
 
 def cmd_watch(args: argparse.Namespace) -> int:
+    if args.interval <= 0:
+        print("pindrift: --interval must be greater than 0", file=sys.stderr)
+        return EXIT_USAGE
     print(f"watching every {args.interval:g}s, Ctrl-C to stop")
     last_code = EXIT_OK
     try:
@@ -333,6 +396,85 @@ def cmd_trust_verify(args: argparse.Namespace) -> int:
         return EXIT_OK
     print(f"{path}: {verdict.detail}", file=sys.stderr)
     return EXIT_UNTRUSTED
+
+
+def cmd_skills_scan(args: argparse.Namespace) -> int:
+    report = service.scan_skills(fail_on=Severity(args.fail_on))
+    if args.format == "json":
+        print(
+            json.dumps(
+                {
+                    "skills": [
+                        {
+                            "id": r.fingerprint.skill_id,
+                            "state": r.state.value,
+                            "name": r.fingerprint.name,
+                            "findings": [f.to_dict() for f in r.findings],
+                        }
+                        for r in report.results
+                    ],
+                    "pinned": sorted(report.pinned_ids),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    else:
+        if not report.results:
+            print("no agent skills found")
+        for result in report.results:
+            findings = ", ".join(f.kind for f in result.findings) or "-"
+            print(f"{result.fingerprint.skill_id}\t{result.state.value}\t{findings}")
+    return EXIT_OK
+
+
+def cmd_skills_pin(args: argparse.Namespace) -> int:
+    if not args.skills:
+        print("select at least one skill id", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        selected = service.pin_skills(args.skills)
+    except service.SelectionError as exc:
+        print(f"pindrift skills: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    for fingerprint in selected:
+        print(f"pinned {fingerprint.skill_id}")
+    return EXIT_OK
+
+
+def cmd_skills_check(args: argparse.Namespace) -> int:
+    report = service.scan_skills(fail_on=Severity(args.fail_on), wanted=args.skills or None)
+    if args.format == "json":
+        print(
+            json.dumps(
+                {
+                    "skills": [
+                        {
+                            "id": r.fingerprint.skill_id,
+                            "state": r.state.value,
+                            "findings": [f.to_dict() for f in r.findings],
+                        }
+                        for r in report.results
+                    ],
+                    "exitCode": report.exit_code,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    else:
+        for result in report.results:
+            print(f"--- {result.fingerprint.skill_id} [{result.state.value}]")
+            for finding in result.findings:
+                print(f"  [{finding.severity.value}] {finding.kind}: {finding.title}")
+                for line in finding.evidence:
+                    print(f"      {line}")
+        print(
+            f"{report.total} skill(s): "
+            f"{sum(1 for r in report.results if r.state.value == 'ok')} ok, "
+            f"{sum(1 for r in report.results if r.state.value == 'drift')} drift"
+        )
+    return report.exit_code
 
 
 def cmd_sources_list(args: argparse.Namespace) -> int:
@@ -525,6 +667,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check.add_argument("--probe-all", action="store_true", help="probe servers without a pin too")
     check.add_argument("--verbose", "-v", action="store_true", help="show informational findings")
+    check.add_argument(
+        "--skills", action="store_true", help="also check agent skills (not with --format sarif)"
+    )
     check.set_defaults(func=cmd_check)
 
     approve = subparsers.add_parser("approve", help="review drift and re-pin")
@@ -532,6 +677,10 @@ def build_parser() -> argparse.ArgumentParser:
     approve.add_argument("servers", nargs="*", help="server names or ids; omit with --all")
     approve.add_argument("--all", action="store_true")
     approve.set_defaults(func=cmd_approve)
+
+    unpin = subparsers.add_parser("unpin", help="remove a server from the home pin store")
+    unpin.add_argument("servers", nargs="+", help="pinned server names or ids")
+    unpin.set_defaults(func=cmd_unpin)
 
     caps = subparsers.add_parser("caps", help="explain inferred capabilities per tool")
     add_common(caps)
@@ -586,6 +735,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="show every client as a separate server (default: dedupe on)",
     )
     gui.set_defaults(func=cmd_gui)
+
+    skills_parser = subparsers.add_parser(
+        "skills", help="monitor agent skill (SKILL.md) drift"
+    )
+    skills_sub = skills_parser.add_subparsers(dest="skills_command", required=True)
+
+    skills_scan = skills_sub.add_parser("scan", help="list discovered agent skills")
+    skills_scan.add_argument("--format", choices=("text", "json"), default="text")
+    skills_scan.add_argument(
+        "--fail-on",
+        choices=("info", "low", "medium", "high", "critical"),
+        default="high",
+    )
+    skills_scan.set_defaults(func=cmd_skills_scan)
+
+    skills_pin = skills_sub.add_parser("pin", help="record current skill state as baseline")
+    skills_pin.add_argument("skills", nargs="+", help="skill ids to pin")
+    skills_pin.set_defaults(func=cmd_skills_pin)
+
+    skills_check = skills_sub.add_parser("check", help="compare skills against their pins")
+    skills_check.add_argument("skills", nargs="*", help="limit to specific skill ids")
+    skills_check.add_argument("--format", choices=("text", "json"), default="text")
+    skills_check.add_argument(
+        "--fail-on",
+        choices=("info", "low", "medium", "high", "critical"),
+        default="high",
+    )
+    skills_check.set_defaults(func=cmd_skills_check)
 
     sources_parser = subparsers.add_parser(
         "sources", help="list and manage manually registered config files"
@@ -643,6 +820,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if getattr(args, "timeout", 1.0) <= 0:
+        print("pindrift: --timeout must be greater than 0", file=sys.stderr)
+        return EXIT_USAGE
     try:
         return int(args.func(args))
     except service.SelectionError as exc:

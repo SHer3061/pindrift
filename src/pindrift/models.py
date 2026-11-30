@@ -57,6 +57,20 @@ def severity_at_least(value: Severity, threshold: Severity) -> bool:
     return SEVERITY_RANK[value] >= SEVERITY_RANK[threshold]
 
 
+def _str_list(value: Any) -> list[str]:
+    """Read a string list from a pin file that a human may have edited."""
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value]
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
 @dataclass
 class ToolManifest:
     """The part of a tool definition the model actually reads.
@@ -119,11 +133,13 @@ class ToolManifest:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> ToolManifest:
+        schema = payload.get("inputSchema")
+        annotations = payload.get("annotations")
         return cls(
             name=str(payload.get("name") or ""),
             description=str(payload.get("description") or ""),
-            input_schema=payload.get("inputSchema") or {},
-            annotations=payload.get("annotations") or {},
+            input_schema=schema if isinstance(schema, dict) else {},
+            annotations=annotations if isinstance(annotations, dict) else {},
         )
 
 
@@ -152,11 +168,12 @@ class Artifact:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> Artifact:
+        sha256 = payload.get("sha256")
         return cls(
             kind=str(payload.get("kind") or "unknown"),
             target=str(payload.get("target") or ""),
-            sha256=payload.get("sha256"),
-            files=int(payload.get("files") or 0),
+            sha256=sha256 if isinstance(sha256, str) else None,
+            files=_int(payload.get("files")),
             note=str(payload.get("note") or ""),
         )
 
@@ -240,12 +257,12 @@ class ServerFingerprint:
             server_id=str(payload.get("server_id") or ""),
             client=str(payload.get("client") or ""),
             name=str(payload.get("name") or ""),
-            clients=[str(c) for c in (payload.get("clients") or [])],
-            aliases=[str(a) for a in (payload.get("aliases") or [])],
+            clients=_str_list(payload.get("clients")),
+            aliases=_str_list(payload.get("aliases")),
             transport=str(payload.get("transport") or "unknown"),
             command=payload.get("command"),
-            args=[str(a) for a in (payload.get("args") or [])],
-            env_keys=[str(k) for k in (payload.get("env_keys") or [])],
+            args=_str_list(payload.get("args")),
+            env_keys=_str_list(payload.get("env_keys")),
             config_hash=str(payload.get("config_hash") or ""),
             artifact=Artifact.from_dict(payload.get("artifact") or {}),
             tools=tools,
@@ -281,6 +298,67 @@ class Finding:
 @dataclass
 class ServerResult:
     fingerprint: ServerFingerprint
+    state: State
+    findings: list[Finding] = field(default_factory=list)
+
+    @property
+    def max_severity(self) -> Severity | None:
+        if not self.findings:
+            return None
+        return max((f.severity for f in self.findings), key=lambda s: SEVERITY_RANK[s])
+
+
+@dataclass
+class SkillFingerprint:
+    """Fingerprint of one agent skill (a SKILL.md tree).
+
+    Kept separate from ``ServerFingerprint`` on purpose: a skill has no transport,
+    command or tool manifest, and reusing those fields would put MCP semantics into
+    a different kind of entity. ``entity`` makes the type explicit on disk.
+    """
+
+    entity: str = "skill"
+    skill_id: str = ""
+    client: str = ""
+    path: str = ""
+    name: str = ""
+    description: str = ""
+    frontmatter_hash: str = ""
+    artifact: Artifact = field(default_factory=Artifact)
+    read_error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "entity": self.entity,
+            "skill_id": self.skill_id,
+            "client": self.client,
+            "path": self.path,
+            "name": self.name,
+            "description": self.description,
+            "frontmatter_hash": self.frontmatter_hash,
+            "artifact": self.artifact.to_dict(),
+            "read_error": self.read_error,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> SkillFingerprint:
+        artifact = payload.get("artifact")
+        return cls(
+            entity=str(payload.get("entity") or "skill"),
+            skill_id=str(payload.get("skill_id") or ""),
+            client=str(payload.get("client") or ""),
+            path=str(payload.get("path") or ""),
+            name=str(payload.get("name") or ""),
+            description=str(payload.get("description") or ""),
+            frontmatter_hash=str(payload.get("frontmatter_hash") or ""),
+            artifact=Artifact.from_dict(artifact) if isinstance(artifact, dict) else Artifact(),
+            read_error=payload.get("read_error"),
+        )
+
+
+@dataclass
+class SkillResult:
+    fingerprint: SkillFingerprint
     state: State
     findings: list[Finding] = field(default_factory=list)
 

@@ -333,7 +333,7 @@ def unsupported_sources() -> list[ConfigSource]:
             "user",
             "yaml",
             supported=False,
-            note="Cordis YAML; DSH has no MCP config, skills are not scanned yet",
+            note="Cordis YAML; DSH has no MCP config (skills are monitored separately)",
         ),
     ]
     return sources

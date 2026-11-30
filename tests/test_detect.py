@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pindrift.detect import analyse_text, diff_lines, redact_arg
+from pindrift.detect import analyse_text, diff_lines, redact_arg, redact_url
 from pindrift.models import Severity
 
 
@@ -90,3 +90,12 @@ def test_redact_arg_leaves_paths_alone() -> None:
 def test_redact_arg_leaves_plain_packages_alone() -> None:
     value = "@modelcontextprotocol/server-filesystem"
     assert redact_arg(value) == value
+
+
+def test_redact_url_masks_userinfo_and_sensitive_query_params() -> None:
+    url = "https://alice:s3cr3t@mcp.example.com/sse?token=abc12345&mode=read"
+    redacted = redact_url(url)
+    assert "s3cr3t" not in redacted
+    assert "abc12345" not in redacted
+    assert "mode=read" in redacted
+    assert "alice:<redacted:6>@mcp.example.com" in redacted

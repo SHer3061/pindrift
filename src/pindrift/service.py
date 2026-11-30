@@ -10,9 +10,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from . import store, trust
-from .differ import Summary, compare, summarise
+from .differ import Summary, compare, compare_skills, skill_missing, summarise
 from .discover import ConfigSource, ServerSpec, SourceError, collect
 from .fingerprint import build
 from .models import (
@@ -20,10 +21,13 @@ from .models import (
     ServerFingerprint,
     ServerResult,
     Severity,
+    SkillFingerprint,
+    SkillResult,
     State,
     severity_at_least,
 )
 from .probe import DEFAULT_TIMEOUT, probe_spec
+from .skills import build_skill, discover_skills
 
 
 class BaselineError(RuntimeError):
@@ -122,6 +126,7 @@ def select(specs: list[ServerSpec], wanted: list[str]) -> list[ServerSpec]:
     if not wanted:
         return specs
     selected: list[ServerSpec] = []
+    seen_ids: set[str] = set()
     for token in wanted:
         matches = [
             s
@@ -135,7 +140,10 @@ def select(specs: list[ServerSpec], wanted: list[str]) -> list[ServerSpec]:
         if len(matches) > 1:
             options = ", ".join(s.server_id for s in matches)
             raise SelectionError(f"{token!r} is ambiguous, matched: {options}")
-        selected.append(matches[0])
+        chosen = matches[0]
+        if chosen.server_id not in seen_ids:
+            seen_ids.add(chosen.server_id)
+            selected.append(chosen)
     return selected
 
 
@@ -193,6 +201,10 @@ def scan(options: ScanOptions, progress: Progress | None = None) -> ScanReport:
         dedupe=options.dedupe,
         aliases=aliases,
     )
+    # "Missing" means a pin that no longer appears in any discovered config. It must
+    # be judged against every discovered spec, not just the ones the caller selected:
+    # limiting a check to one server is not the same as the others disappearing.
+    discovered_ids = {s.server_id for s in specs}
     specs = select(specs, options.wanted)
 
     pinned = set(payload.get("pins") or {})
@@ -214,7 +226,7 @@ def scan(options: ScanOptions, progress: Progress | None = None) -> ScanReport:
     results = [
         compare(store.from_payload(payload, fp.server_id), fp) for fp in fingerprints
     ]
-    results.extend(_missing_results(payload, {fp.server_id for fp in fingerprints}))
+    results.extend(_missing_results(payload, discovered_ids))
     results.sort(key=lambda r: (r.state == State.OK, r.fingerprint.server_id))
 
     summary = summarise(results)
@@ -238,3 +250,105 @@ def scan(options: ScanOptions, progress: Progress | None = None) -> ScanReport:
         pinned_ids=pinned,
         exit_code=code,
     )
+
+
+# -- Agent skills -------------------------------------------------------------
+# Skills are a separate entity with a separate store. This pipeline is shared by
+# the CLI and (in a later stage) the UI; the host hook deliberately has no skill
+# path, because a skill is not on the tool-call path.
+
+
+@dataclass
+class SkillScanReport:
+    results: list[SkillResult]
+    errors: list[SourceError]
+    pinned_ids: set[str]
+    exit_code: int
+
+    @property
+    def total(self) -> int:
+        return len(self.results)
+
+
+def load_skills(
+    roots: list[tuple[str, Path]] | None = None,
+) -> tuple[list[tuple[Any, str]], list[SourceError]]:
+    """Discover skills and pair each parsed doc with its in-memory body."""
+    docs, errors = discover_skills(roots)
+    pairs: list[tuple[Any, str]] = []
+    for doc in docs:
+        pairs.append((doc, doc.body))
+    return pairs, errors
+
+
+def fingerprint_skills(
+    pairs: list[tuple[Any, str]],
+) -> tuple[list[SkillFingerprint], dict[str, str]]:
+    """Build fingerprints and remember each body for in-memory content analysis."""
+    fingerprints: list[SkillFingerprint] = []
+    bodies: dict[str, str] = {}
+    for doc, body in pairs:
+        fingerprint = build_skill(doc)
+        fingerprints.append(fingerprint)
+        bodies[fingerprint.skill_id] = body
+    return fingerprints, bodies
+
+
+def scan_skills(
+    *,
+    roots: list[tuple[str, Path]] | None = None,
+    fail_on: Severity = Severity.HIGH,
+    wanted: list[str] | None = None,
+) -> SkillScanReport:
+    """Discover current skills, compare against pins, and grade the result."""
+    pairs, errors = load_skills(roots)
+    fingerprints, bodies = fingerprint_skills(pairs)
+    payload = store.load_skills()
+    pinned_ids = set(payload.get("skills", {}).keys())
+    discovered_ids = {fp.skill_id for fp in fingerprints}
+
+    results: list[SkillResult] = []
+    for fingerprint in fingerprints:
+        if wanted and fingerprint.skill_id not in wanted:
+            continue
+        pin = store.from_skills_payload(payload, fingerprint.skill_id)
+        results.append(
+            compare_skills(pin, fingerprint, body=bodies.get(fingerprint.skill_id, ""))
+        )
+    if not wanted:
+        for skill_id in sorted(pinned_ids - discovered_ids):
+            pin = store.from_skills_payload(payload, skill_id)
+            if pin is not None:
+                results.append(skill_missing(pin))
+
+    results.sort(key=lambda r: (r.state == State.OK, r.fingerprint.skill_id))
+    worst = [
+        finding.severity
+        for result in results
+        for finding in result.findings
+        if finding.kind not in ("skill_new",)
+    ]
+    code = (
+        2
+        if worst and any(severity_at_least(s, fail_on) for s in worst)
+        else 0
+    )
+    return SkillScanReport(results=results, errors=errors, pinned_ids=pinned_ids, exit_code=code)
+
+
+def pin_skills(
+    ids: list[str], *, roots: list[tuple[str, Path]] | None = None
+) -> list[SkillFingerprint]:
+    """Record the current state of the selected skills as the trust baseline."""
+    pairs, _ = load_skills(roots)
+    fingerprints, _ = fingerprint_skills(pairs)
+    by_id = {fp.skill_id: fp for fp in fingerprints}
+    selected: list[SkillFingerprint] = []
+    for skill_id in ids:
+        fingerprint = by_id.get(skill_id)
+        if fingerprint is None:
+            raise SelectionError(f"unknown skill {skill_id!r}")
+        selected.append(fingerprint)
+    for fingerprint in selected:
+        store.put_skill(fingerprint, reason="manual")
+    return selected

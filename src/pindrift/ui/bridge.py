@@ -19,7 +19,7 @@ from ..discover import ServerSpec
 from ..models import Severity
 from . import controller, present
 from . import prefs as prefs_store
-from .controller import Settings, SourceRow
+from .controller import Settings, SkillInventory, SourceRow
 
 JobWork = Callable[[Callable[[int, int, str], None]], dict[str, Any]]
 
@@ -347,4 +347,41 @@ class PindriftApi:
             return self._fail(str(exc), "prefs_write_failed")
         self._prefs = cleaned
         self._settings = self._settings_from_prefs(cleaned)
+        # A root or fail-on change makes both caches stale; force a fresh scan.
+        self._inventory = None
+        self._report = None
         return self._ok({"prefs": cleaned, "needsRescan": True})
+
+    # -- agent skills ---------------------------------------------------------
+
+    def _skill_inventory(self) -> SkillInventory:
+        return controller.load_skill_inventory()
+
+    def skills(self) -> dict[str, Any]:
+        return self._safe(
+            lambda: present.skill_payload(self._skill_inventory(), {})
+        )
+
+    def check_skills(self) -> dict[str, Any]:
+        return self._safe(self._check_skills)
+
+    def _check_skills(self) -> dict[str, Any]:
+        report = controller.check_skills()
+        results = {result.fingerprint.skill_id: result for result in report.results}
+        payload = present.skill_payload(self._skill_inventory(), results)
+        payload["exitCode"] = report.exit_code
+        return payload
+
+    def pin_skills(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            return self._fail("payload must be an object", "invalid_request")
+        if payload.get("confirm") is not True:
+            return self._fail("pin requires explicit confirmation", "confirm_required")
+        ids = payload.get("ids")
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+            return self._fail("ids must be a non-empty list", "invalid_ids")
+        return self._safe(self._pin_skills, list(dict.fromkeys(ids)))
+
+    def _pin_skills(self, ids: list[str]) -> dict[str, Any]:
+        selected = controller.pin_skills(ids)
+        return {"written": [f.skill_id for f in selected]}

@@ -9,12 +9,16 @@ const state = {
   view: "overview",
   selectedServer: null,
   selectedSource: null,
+  selectedSkill: null,
+  skills: [],
+  skillResults: {},
   detailTab: "overview",
   filter: "all",
   query: "",
   activity: [],
   busy: false,
   language: "en",
+  previewLanguage: null,
 };
 
 const I18N = {
@@ -29,10 +33,60 @@ const I18N = {
     "search.placeholder": "Search servers",
     "action.scan": "Scan",
     "action.check": "Check",
+    "hint.scan": "Reads configs only — no server is run.",
+    "hint.check": "Compares now with the saved baseline to find changes.",
+    "hint.pin": "Saves current state as baseline and runs the server once.",
+    "hint.approve": "Accepts changes and updates the saved baseline.",
+    "hint.test": "Parses this config file and shows how many servers it has.",
+    "hint.add": "Registers a config file in a client pindrift does not know yet.",
+    "hint.remove": "Unregisters a custom config file; built-in sources cannot be removed.",
+    "guide.title": "What the buttons do",
+    "hint.help": "Open help and a quick-start guide",
+    "help.title": "How to use pindrift",
+    "help.intro": "pindrift remembers a server's approved state and tells you when it changes. Nothing is deleted or changed here — reading is always safe.",
+    "help.steps": "A simple routine",
+    "help.step1": "1. Scan — see which servers are configured. Runs nothing.",
+    "help.step2": "2. Open a server and read its Tools — this is what the model actually sees.",
+    "help.step3": "3. Pin the servers you trust — saves the current state and runs each once.",
+    "help.step4": "4. Later, Check — compares now with the saved state. If something changed, read Findings, then Approve if it was intended.",
+    "help.buttons": "What each button does",
+    "help.states": "What the status words mean",
+    "help.close": "Got it",
+    "help.skills": "Skills are instruction files and scripts for an agent. pindrift reads and hashes them, never runs them.",
+    "hint.metric.ok": "How many match the saved baseline.",
+    "hint.metric.drift": "How many changed since the saved baseline.",
+    "hint.metric.new": "Discovered but never pinned yet.",
+    "hint.metric.missing": "Pinned before but no longer in any config.",
+    "hint.metric.unknown": "Could not be verified — not the same as clean.",
+    "hint.state.ok": "Matches the saved baseline.",
+    "hint.state.drift": "Differs from the saved baseline; open Findings to see what changed.",
+    "hint.state.new": "Discovered but not pinned; not probed by a check.",
+    "hint.state.missing": "Pinned before but not found in any config now.",
+    "hint.state.unknown": "Could not be verified; do not treat this as clean.",
+    "hint.state.unchecked": "No check has compared this server yet.",
     "page.overview": "Overview",
     "page.servers": "Servers",
     "page.sources": "Sources",
     "page.settings": "Settings",
+    "nav.skills": "Skills",
+    "page.skills": "Skills",
+    "skills.title": "Agent skills",
+    "skills.copy": "Instruction files and scripts that tell an agent what to do. Read-only: nothing here is run.",
+    "skills.name": "Skill",
+    "skills.client": "Client",
+    "skills.path": "Path",
+    "skills.empty.title": "No skills found",
+    "skills.empty.copy": "Run Scan to look for SKILL.md files.",
+    "skills.pin": "Remember",
+    "skills.detail.name": "Name",
+    "skills.detail.description": "Description",
+    "skills.detail.files": "Files hashed",
+    "skills.detail.sha": "Directory hash",
+    "skills.detail.findings": "Findings",
+    "skills.detail.no_findings": "No findings.",
+    "skills.detail.not_checked": "Run Check to compare this skill with the saved state.",
+    "skills.summary": "Skills: {total} scanned · {pinned} pinned · {drift} changed",
+    "toast.check_all": "Check done: {drift} server(s) changed, {skillDrift} skill(s) changed, {unknown} unverified",
     "hero.eyebrow": "MCP surface",
     "hero.title": "Know what your agents can do.",
     "hero.copy": "pindrift pins the state you approved and shows what changed — tool by tool, capability by capability.",
@@ -43,6 +97,7 @@ const I18N = {
     "metric.new": "New",
     "metric.unknown": "Unknown",
     "metric.missing": "Missing",
+    "metric.empty": "Not checked yet",
     "baseline.kicker": "Baseline",
     "baseline.none": "No baseline yet",
     "baseline.review": "Review servers",
@@ -201,20 +256,71 @@ const I18N = {
     "search.placeholder": "搜索服务器",
     "action.scan": "扫描",
     "action.check": "检查",
+    "hint.scan": "只读取配置，不运行任何服务器。",
+    "hint.check": "把现在的状态和记住的状态对比，找出变化。",
+    "hint.pin": "记住当前状态，会运行服务器一次。",
+    "hint.approve": "接受变化，更新记住的状态。",
+    "hint.test": "读取这个配置文件，看看里面有几个服务器。",
+    "hint.add": "登记一个 pindrift 还不认识的客户端配置文件。",
+    "hint.remove": "取消登记一个自定义配置文件；内置配置源不能移除。",
+    "guide.title": "这些按钮是干什么的",
+    "hint.help": "打开帮助和快速上手说明",
+    "help.title": "如何使用 pindrift",
+    "help.intro": "pindrift 会记住服务器的「已批准状态」，并在它变化时告诉你。这里不会删除或修改任何东西——只读取总是安全的。",
+    "help.steps": "简单上手四步",
+    "help.step1": "1. 扫描 — 看看配置了哪些服务器，不运行任何东西。",
+    "help.step2": "2. 打开一个服务器，看「工具」标签 — 这是模型真正读到的内容。",
+    "help.step3": "3. 固定你信任的服务器 — 记住当前状态，每个会运行一次。",
+    "help.step4": "4. 之后点检查 — 把现在和记住的状态对比。有变化就打开「发现项」看证据，确认是自己的改动再点批准。",
+    "help.buttons": "每个按钮做什么",
+    "help.states": "状态词是什么意思",
+    "help.close": "知道了",
+    "help.skills": "技能是给智能体的说明文件和脚本。pindrift 只读取并计算它们的哈希，从不运行它们。",
+    "hint.metric.ok": "和记住的状态一致的服务器数量。",
+    "hint.metric.drift": "和记住的状态相比有变化的数量。",
+    "hint.metric.new": "发现了但还没记住的服务器数量。",
+    "hint.metric.missing": "以前记住过、现在配置文件里找不到了的数量。",
+    "hint.metric.unknown": "没能确认状态的数量，不等于没问题。",
+    "hint.state.ok": "和记住的状态一致。",
+    "hint.state.drift": "和记住的状态不一样了；打开「发现项」看具体变化。",
+    "hint.state.new": "刚发现、还没记住；检查不会运行它。",
+    "hint.state.missing": "以前记住过，现在配置文件里找不到了。",
+    "hint.state.unknown": "没能确认状态，不要当成没问题。",
+    "hint.state.unchecked": "还没有检查过这个服务器。",
     "page.overview": "总览",
     "page.servers": "服务器",
     "page.sources": "配置源",
     "page.settings": "设置",
+    "nav.skills": "技能",
+    "page.skills": "技能",
+    "skills.title": "Agent 技能",
+    "skills.copy": "告诉智能体做什么的说明文件和脚本。只读：这里不会运行任何东西。",
+    "skills.name": "技能",
+    "skills.client": "客户端",
+    "skills.path": "路径",
+    "skills.empty.title": "没有发现技能",
+    "skills.empty.copy": "点击扫描，查找 SKILL.md 文件。",
+    "skills.pin": "记住",
+    "skills.detail.name": "名称",
+    "skills.detail.description": "描述",
+    "skills.detail.files": "已哈希文件数",
+    "skills.detail.sha": "目录哈希",
+    "skills.detail.findings": "发现项",
+    "skills.detail.no_findings": "没有发现项。",
+    "skills.detail.not_checked": "点击检查，把这个技能和记住的状态对比。",
+    "skills.summary": "技能：扫描 {total} 个 · 已固定 {pinned} 个 · 有变化 {drift} 个",
+    "toast.check_all": "检查完成：{drift} 个服务器有变化，{skillDrift} 个技能有变化，{unknown} 个没查清",
     "hero.eyebrow": "MCP 暴露面",
     "hero.title": "看清你的智能体能做什么。",
     "hero.copy": "pindrift 固定你批准过的状态，并展示每个工具、每项能力发生了什么变化。",
     "hero.check": "立即检查",
     "hero.servers": "浏览服务器",
-    "metric.ok": "正常",
-    "metric.drift": "漂移",
-    "metric.new": "新增",
-    "metric.unknown": "未知",
-    "metric.missing": "缺失",
+    "metric.ok": "没变化",
+    "metric.drift": "有变化",
+    "metric.new": "新发现",
+    "metric.unknown": "没查清",
+    "metric.missing": "不见了",
+    "metric.empty": "还没检查",
     "baseline.kicker": "信任基线",
     "baseline.none": "尚未建立基线",
     "baseline.review": "查看服务器",
@@ -310,12 +416,12 @@ const I18N = {
     "busy.pinning": "正在固定服务器",
     "busy.approving": "正在批准当前状态",
     "busy.probing": "将执行选中的服务器一次。",
-    "state.ok": "正常",
-    "state.drift": "漂移",
-    "state.new": "新增",
-    "state.missing": "缺失",
-    "state.unknown": "未知",
-    "state.unchecked": "未检查",
+    "state.ok": "没变化",
+    "state.drift": "有变化",
+    "state.new": "新发现",
+    "state.missing": "不见了",
+    "state.unknown": "没查清",
+    "state.unchecked": "还没查",
     "state.yes": "是",
     "state.no": "否",
     "severity.info": "提示",
@@ -342,13 +448,13 @@ const I18N = {
     "modal.source_test": "配置源测试",
     "modal.remove": "移除",
     "modal.close": "关闭",
-    "toast.scan_complete": "扫描完成",
-    "toast.check_complete": "检查完成：{drift} 个漂移，{unknown} 个未知",
+    "toast.scan_complete": "扫描完成，没有运行任何服务器",
+    "toast.check_complete": "检查完成：{drift} 个有变化，{unknown} 个没查清",
     "toast.source_added": "配置源已添加",
     "toast.source_removed": "配置源已移除",
     "toast.settings_saved": "设置已保存",
-    "toast.pinned": "已固定 {n} 个服务器",
-    "toast.approved": "已批准 {n} 个服务器",
+    "toast.pinned": "已记住 {n} 个服务器（各运行一次）",
+    "toast.approved": "已用当前状态更新 {n} 个服务器，变化被接受",
     "toast.select_server": "请先选择一个服务器",
     "toast.pin_first": "批准变化前请先固定服务器",
     "toast.select_source": "请先选择一个自定义配置源",
@@ -386,7 +492,10 @@ function t(key, params) {
 }
 
 function applyLanguage() {
-  state.language = resolveLanguage(state.prefs ? state.prefs.language : "system");
+  const preference = state.previewLanguage !== null
+    ? state.previewLanguage
+    : (state.prefs ? state.prefs.language : "system");
+  state.language = resolveLanguage(preference);
   document.documentElement.lang = state.language === "zh" ? "zh-CN" : "en";
   document.title = state.language === "zh" ? "pindrift · MCP 漂移监控" : "pindrift · MCP drift monitor";
   document.querySelectorAll("[data-i18n]").forEach((node) => {
@@ -395,16 +504,20 @@ function applyLanguage() {
   document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
     node.placeholder = t(node.dataset.i18nPlaceholder);
   });
+  document.querySelectorAll("[data-i18n-title]").forEach((node) => {
+    node.title = t(node.dataset.i18nTitle);
+  });
   const langButton = $("langBtn");
   if (langButton) langButton.textContent = state.language === "zh" ? "EN" : "中文";
   const languageSelect = $("prefLanguage");
-  if (languageSelect) languageSelect.value = state.prefs ? state.prefs.language : "system";
+  if (languageSelect) languageSelect.value = preference;
   const page = state.view || "overview";
   $("pageTitle").textContent = t(`page.${page}`);
 }
 
 async function toggleLanguage() {
   if (!state.prefs) return;
+  state.previewLanguage = null;
   state.prefs = Object.assign({}, state.prefs, { language: state.language === "zh" ? "en" : "zh" });
   applyLanguage();
   renderAll();
@@ -512,9 +625,10 @@ function setView(view) {
   document.querySelectorAll(".view").forEach((section) => {
     section.classList.toggle("active", section.id === `view-${view}`);
   });
-  const titles = { overview: t("page.overview"), servers: t("page.servers"), sources: t("page.sources"), settings: t("page.settings") };
+  const titles = { overview: t("page.overview"), servers: t("page.servers"), skills: t("page.skills"), sources: t("page.sources"), settings: t("page.settings") };
   $("pageTitle").textContent = titles[view] || t("page.overview");
   if (view === "servers") renderServerTable();
+  if (view === "skills") renderSkills();
   if (view === "sources") renderSources();
   if (view === "settings") fillSettings();
 }
@@ -549,8 +663,10 @@ function metricCard(key, label) {
   const raw = state.stats ? state.stats[key] : null;
   const empty = raw === null || raw === undefined;
   const card = el("div", `metric ${key}` + (empty ? " metric-empty" : ""));
+  card.dataset.i18nTitle = `hint.metric.${key}`;
+  card.title = t(`hint.metric.${key}`);
   card.appendChild(el("div", "metric-label", label));
-  card.appendChild(el("div", "metric-value", empty ? t("common.na") : raw));
+  card.appendChild(el("div", "metric-value", empty ? t("metric.empty") : raw));
   return card;
 }
 
@@ -588,6 +704,16 @@ function renderOverview() {
   const total = state.stats.total || 0;
   const pinned = state.stats.pinned || 0;
   $("baselineMeta").textContent = t("baseline.meta", { total, pinned, unpinned: Math.max(total - pinned, 0) });
+  const summary = $("skillsSummary");
+  if (summary) {
+    const skills = state.skills || [];
+    summary.textContent = t("skills.summary", {
+      total: skills.length,
+      pinned: skills.filter((s) => s.pinned).length,
+      drift: skills.filter((s) => s.state === "drift").length,
+    });
+    summary.classList.toggle("hidden", skills.length === 0);
+  }
   if (state.data && state.data.app) {
     $("versionLabel").textContent = `pindrift ${state.data.app.version}`;
     $("statusRight").textContent = `pindrift ${state.data.app.version}`;
@@ -635,7 +761,10 @@ function renderOverviewServers() {
 
 function statePill(server) {
   const value = server.state === null || server.state === undefined ? "unchecked" : server.state;
-  return el("span", `pill state-${value}`, t(`state.${value}`));
+  const pill = el("span", `pill state-${value}`, t(`state.${value}`));
+  pill.dataset.i18nTitle = `hint.state.${value}`;
+  pill.title = t(`hint.state.${value}`);
+  return pill;
 }
 
 function filteredServers() {
@@ -724,9 +853,13 @@ function renderDetail() {
   const actions = el("div", "detail-actions");
   const pin = el("button", "btn ghost", t("detail.pin"));
   pin.type = "button";
+  pin.dataset.i18nTitle = "hint.pin";
+  pin.title = t("hint.pin");
   pin.addEventListener("click", () => startWrite("pin"));
   const approve = el("button", "btn ghost", server.pinned ? t("detail.approve") : t("detail.approve_first"));
   approve.type = "button";
+  approve.dataset.i18nTitle = "hint.approve";
+  approve.title = t("hint.approve");
   approve.disabled = !server.pinned;
   approve.addEventListener("click", () => startWrite("approve"));
   actions.append(pin, approve);
@@ -835,6 +968,105 @@ function renderFindingsTab(host, server) {
   });
 }
 
+function renderSkills() {
+  const body = $("skillRows");
+  if (!body) return;
+  clear(body);
+  $("skillEmpty").classList.toggle("hidden", state.skills.length > 0);
+  state.skills.forEach((skill) => {
+    const row = el("tr");
+    row.dataset.id = skill.id;
+    if (skill.id === state.selectedSkill) row.classList.add("selected");
+    row.addEventListener("click", () => {
+      state.selectedSkill = skill.id;
+      renderSkills();
+    });
+    row.appendChild(el("td", "server-name", skill.name));
+    const stateCell = el("td");
+    const value = skill.state === null || skill.state === undefined ? "unchecked" : skill.state;
+    const pill = el("span", `pill state-${value}`, t(`state.${value}`));
+    pill.dataset.i18nTitle = `hint.state.${value}`;
+    pill.title = t(`hint.state.${value}`);
+    stateCell.appendChild(pill);
+    row.append(el("td", "muted", skill.client), el("td", "muted path-cell", skill.path));
+    body.appendChild(row);
+  });
+  renderSkillDetail();
+}
+
+function renderSkillDetail() {
+  const host = $("skillDetail");
+  if (!host) return;
+  clear(host);
+  const skill = state.skills.find((s) => s.id === state.selectedSkill);
+  if (!skill) {
+    const empty = el("div", "detail-empty");
+    empty.appendChild(el("div", "empty-title", t("detail.select.title")));
+    empty.appendChild(el("div", "empty-copy", t("detail.select.copy")));
+    host.appendChild(empty);
+    return;
+  }
+  const head = el("div", "detail-head");
+  const titleWrap = el("div");
+  titleWrap.appendChild(el("div", "detail-title", skill.name));
+  titleWrap.appendChild(el("div", "detail-sub", `${skill.client} · ${skill.id}`));
+  head.appendChild(titleWrap);
+  if (skill.pinned) {
+    const pinBtn = el("button", "btn ghost", t("skills.pin"));
+    pinBtn.type = "button";
+    pinBtn.disabled = true;
+    head.appendChild(pinBtn);
+  }
+  host.appendChild(head);
+
+  const kv = el("dl", "kv");
+  [
+    [t("skills.detail.name"), skill.name],
+    [t("skills.detail.description"), skill.description],
+    [t("skills.detail.path"), skill.path],
+    [t("skills.detail.files"), skill.files],
+    [t("skills.detail.sha"), skill.sha256 || t("common.na")],
+  ].forEach(([term, value]) => {
+    const [dt, dd] = kvRow(term, value);
+    kv.append(dt, dd);
+  });
+  host.appendChild(kv);
+  if (skill.readError) host.appendChild(el("div", "no-findings", skill.readError));
+
+  host.appendChild(el("div", "mini-title", t("skills.detail.findings")));
+  if (!skill.findings || !skill.findings.length) {
+    host.appendChild(el("div", "no-findings",
+      skill.state === null ? t("skills.detail.not_checked") : t("skills.detail.no_findings")));
+  } else {
+    skill.findings.forEach((finding) => {
+      const item = el("div", `finding sev-${finding.severity}`);
+      item.appendChild(el("div", "finding-title", `[${t(`severity.${finding.severity}`)}] ${finding.title}`));
+      if (finding.detail) item.appendChild(el("div", "finding-detail", finding.detail));
+      if (finding.evidence && finding.evidence.length) {
+        item.appendChild(el("pre", "evidence", finding.evidence.join("\n")));
+      }
+      host.appendChild(item);
+    });
+  }
+}
+
+async function checkSkills() {
+  if (state.busy) return;
+  clearError();
+  busy(t("busy.checking"), t("skills.copy"));
+  try {
+    const payload = await api("check_skills");
+    state.skills = payload.skills;
+    renderSkills();
+    toast(t("toast.check_complete", { drift: 0, unknown: 0 }));
+  } catch (error) {
+    showError(error.message);
+    toast(error.message, true);
+  } finally {
+    hideBusy();
+  }
+}
+
 function renderSources() {
   const body = $("sourceRows");
   if (!body) return;
@@ -883,7 +1115,9 @@ function fillSettings() {
   $("prefTimeout").value = state.prefs.timeout || 20;
   $("prefFailOn").value = state.prefs.failOn || "high";
   $("prefTheme").value = state.prefs.theme || "system";
-  $("prefLanguage").value = state.prefs.language || "system";
+  $("prefLanguage").value = state.previewLanguage !== null
+    ? state.previewLanguage
+    : (state.prefs.language || "system");
   $("prefProject").checked = state.prefs.includeProject !== false;
   $("prefDedupe").checked = state.prefs.dedupe !== false;
 }
@@ -896,6 +1130,7 @@ function applyPayload(payload) {
     state.data.sources = previous.sources || state.sources;
   }
   if (payload.servers) state.servers = payload.servers;
+  if (payload.skills) state.skills = payload.skills;
   if (payload.sources && payload.sources.length) state.sources = payload.sources;
   if (payload.stats) state.stats = payload.stats;
   if (payload.prefs) state.prefs = payload.prefs;
@@ -911,6 +1146,7 @@ function applyPayload(payload) {
 function renderAll() {
   renderOverview();
   renderServerTable();
+  renderSkills();
   renderSources();
   fillSettings();
 }
@@ -922,6 +1158,14 @@ async function scan() {
   try {
     const payload = await api("scan");
     applyPayload(payload);
+    try {
+      const skillPayload = await api("skills");
+      state.skills = skillPayload.skills || [];
+      renderSkills();
+      renderOverview();
+    } catch (_) {
+      // Skills are best-effort; a scan of servers must not fail because of them.
+    }
     addActivity("activity.scanned", { n: state.servers.length }, "ok");
     setStatus(t("status.loaded", { n: state.servers.length }), `pindrift ${state.data.app ? state.data.app.version : ""}`);
     toast(t("toast.scan_complete"));
@@ -934,6 +1178,7 @@ async function scan() {
 }
 
 async function pollJob(jobId, label) {
+  const deadline = Date.now() + 10 * 60 * 1000;
   let last = null;
   for (;;) {
     const job = await api("job_status", jobId);
@@ -942,6 +1187,7 @@ async function pollJob(jobId, label) {
     else $("busyCopy").textContent = job.current || label;
     if (job.state === "done") return job.result;
     if (job.state === "failed") throw new Error(job.error ? job.error.message : `${label} failed`);
+    if (Date.now() > deadline) throw new Error(`${label} timed out`);
     await sleep(350);
   }
   return last;
@@ -955,12 +1201,29 @@ async function check() {
     const start = await api("start_check");
     const result = await pollJob(start.jobId, "Check");
     applyPayload(result);
+    // A Check covers every monitored entity, not just MCP servers.
+    let skillDrift = 0;
+    try {
+      const skillPayload = await api("check_skills");
+      state.skills = skillPayload.skills || [];
+      skillDrift = state.skills.filter((s) => s.state === "drift").length;
+      renderSkills();
+      renderOverview();
+    } catch (_) {
+      skillDrift = 0;
+    }
     addActivity(
       "activity.checked",
       { drift: result.stats.drift, ok: result.stats.ok, unknown: result.stats.unknown },
-      result.stats.drift > 0 ? "bad" : "ok",
+      result.stats.drift > 0 || skillDrift > 0 ? "bad" : "ok",
     );
-    toast(t("toast.check_complete", { drift: result.stats.drift, unknown: result.stats.unknown }));
+    toast(
+      t("toast.check_all", {
+        drift: result.stats.drift,
+        skillDrift,
+        unknown: result.stats.unknown,
+      }),
+    );
     setStatus(t("status.checked", { n: result.stats.total }), `exit ${result.exitCode}`);
   } catch (error) {
     showError(error.message);
@@ -983,6 +1246,57 @@ function closeModal() {
   const host = $("modalHost");
   host.classList.add("hidden");
   clear(host);
+}
+
+function openHelpModal() {
+  openModal((host) => {
+    const modal = el("div", "modal help-modal");
+    modal.appendChild(el("div", "modal-title", t("help.title")));
+    modal.appendChild(el("div", "modal-copy", t("help.intro")));
+
+    modal.appendChild(el("div", "help-section-title", t("help.steps")));
+    const steps = el("div", "help-steps");
+    ["help.step1", "help.step2", "help.step3", "help.step4"].forEach((key) => {
+      steps.appendChild(el("div", "help-step", t(key)));
+    });
+    modal.appendChild(steps);
+
+    modal.appendChild(el("div", "help-section-title", t("help.buttons")));
+    const actions = el("div", "help-rows");
+    [
+      ["action.scan", "hint.scan"],
+      ["action.check", "hint.check"],
+      ["detail.pin", "hint.pin"],
+      ["detail.approve", "hint.approve"],
+    ].forEach(([name, hint]) => {
+      const row = el("div", "help-row");
+      row.appendChild(el("span", "help-row-name", t(name)));
+      row.appendChild(el("span", "help-row-copy", t(hint)));
+      actions.appendChild(row);
+    });
+    modal.appendChild(actions);
+
+    modal.appendChild(el("div", "help-section-title", t("help.states")));
+    const states = el("div", "help-rows");
+    ["ok", "drift", "new", "missing", "unknown", "unchecked"].forEach((value) => {
+      const row = el("div", "help-row");
+      row.appendChild(el("span", `pill state-${value}`, t(`state.${value}`)));
+      row.appendChild(el("span", "help-row-copy", t(`hint.state.${value}`)));
+      states.appendChild(row);
+    });
+    modal.appendChild(states);
+
+    modal.appendChild(el("div", "modal-copy", t("help.skills")));
+
+    const actionsBar = el("div", "modal-actions");
+    const close = el("button", "btn primary", t("help.close"));
+    close.type = "button";
+    close.addEventListener("click", closeModal);
+    actionsBar.appendChild(close);
+    modal.appendChild(actionsBar);
+
+    host.appendChild(modal);
+  });
 }
 
 function confirmWrite(mode) {
@@ -1185,6 +1499,7 @@ async function saveSettings(event) {
       includeProject: $("prefProject").checked,
       dedupe: $("prefDedupe").checked,
     });
+    state.previewLanguage = null;
     state.prefs = result.prefs;
     applyTheme(state.prefs.theme);
     applyLanguage();
@@ -1218,6 +1533,8 @@ function bind() {
   });
   $("scanBtn").addEventListener("click", scan);
   $("checkBtn").addEventListener("click", check);
+  $("skillsCheckBtn").addEventListener("click", checkSkills);
+  $("helpBtn").addEventListener("click", openHelpModal);
   $("langBtn").addEventListener("click", toggleLanguage);
   $("overviewCheck").addEventListener("click", check);
   $("searchInput").addEventListener("input", (event) => updateSearch(event.target.value));
@@ -1234,19 +1551,26 @@ function bind() {
   $("removeSourceBtn").addEventListener("click", removeSource);
   $("testSourceBtn").addEventListener("click", testSource);
   $("settingsForm").addEventListener("submit", saveSettings);
-  $("resetSettings").addEventListener("click", () => { fillSettings(); applyTheme(state.prefs ? state.prefs.theme : "system"); });
+  $("resetSettings").addEventListener("click", () => {
+    state.previewLanguage = null;
+    fillSettings();
+    applyTheme(state.prefs ? state.prefs.theme : "system");
+    applyLanguage();
+  });
   $("prefTheme").addEventListener("change", (event) => applyTheme(event.target.value));
   $("prefLanguage").addEventListener("change", (event) => {
-    if (!state.prefs) return;
-    state.prefs = Object.assign({}, state.prefs, { language: event.target.value });
+    state.previewLanguage = event.target.value;
     applyLanguage();
     renderAll();
   });
 
   document.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Escape") closeModal();
+    // A modal owns the keyboard; shortcuts must not stack a second one on top.
+    if (!$("modalHost").classList.contains("hidden")) return;
     const tag = event.target.tagName;
     const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-    if (event.key === "Escape") closeModal();
     if (!typing && event.key === "/") {
       event.preventDefault();
       $("searchInput").focus();
@@ -1271,6 +1595,12 @@ async function boot() {
     await apiReady();
     const payload = await api("bootstrap");
     applyPayload(payload);
+    try {
+      const skillPayload = await api("skills");
+      state.skills = skillPayload.skills || [];
+    } catch (_) {
+      state.skills = [];
+    }
     applyLanguage();
     applyTheme(payload.prefs ? payload.prefs.theme : "system");
     renderAll();

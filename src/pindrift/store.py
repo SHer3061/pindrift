@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from . import trust
-from .models import ServerFingerprint
+from .models import ServerFingerprint, SkillFingerprint
 
 SCHEMA_VERSION = 1
 
@@ -207,3 +207,69 @@ def pinned_at(server_id: str, path: Path | None = None) -> str | None:
         value = entry.get("pinned_at")
         return str(value) if value else None
     return None
+
+
+# -- Agent skills -------------------------------------------------------------
+# Skills live in a separate file. pins.json is a signed trust anchor; adding a new
+# top-level key there would either invalidate every existing signature or silently
+# turn signed baselines into "no skills". A separate document keeps both anchors
+# readable and independently approvable.
+
+
+def skills_path() -> Path:
+    return home() / "skills.json"
+
+
+def _skills_empty() -> dict[str, Any]:
+    return {"schema": SCHEMA_VERSION, "created_at": utc_now(), "skills": {}}
+
+
+def load_skills(path: Path | None = None) -> dict[str, Any]:
+    """Read the skill pin file, tolerating a missing or unreadable one."""
+    path = path or skills_path()
+    if not path.is_file():
+        return _skills_empty()
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(payload, dict) or not isinstance(payload.get("skills"), dict):
+            raise ValueError(  # noqa: TRY004 - same contract as load_path
+                "not a pindrift skill file (missing a 'skills' object)"
+            )
+        return payload
+    except (OSError, ValueError):
+        return _skills_empty()
+
+
+def from_skills_payload(payload: dict[str, Any], skill_id: str) -> SkillFingerprint | None:
+    entry = payload.get("skills", {}).get(skill_id)
+    if not isinstance(entry, dict):
+        return None
+    fingerprint = entry.get("fingerprint")
+    if not isinstance(fingerprint, dict):
+        return None
+    return SkillFingerprint.from_dict(fingerprint)
+
+
+def skill_ids(path: Path | None = None) -> set[str]:
+    return set(load_skills(path)["skills"].keys())
+
+
+def put_skill(
+    fingerprint: SkillFingerprint, reason: str = "manual", path: Path | None = None
+) -> Path:
+    payload = load_skills(path)
+    payload["skills"][fingerprint.skill_id] = {
+        "pinned_at": utc_now(),
+        "reason": reason,
+        "fingerprint": fingerprint.to_dict(),
+    }
+    return save(payload, path or skills_path())
+
+
+def drop_skill(skill_id: str, path: Path | None = None) -> bool:
+    payload = load_skills(path)
+    if skill_id not in payload["skills"]:
+        return False
+    del payload["skills"][skill_id]
+    save(payload, path or skills_path())
+    return True

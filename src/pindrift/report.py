@@ -105,7 +105,7 @@ def render_text(
                 f"         {palette.paint('clients   ' + ', '.join(fp.all_clients), DIM)}"
             )
         if result.state == State.UNKNOWN and fp.probe_error:
-            lines.append(f"         {palette.paint(fp.probe_error, DIM)}")
+            lines.append(f"         {palette.paint(visible(fp.probe_error), DIM)}")
 
         for finding in sorted(result.findings, key=lambda f: -SEVERITY_RANK[f.severity]):
             if finding.severity == Severity.INFO and not verbose:
@@ -341,6 +341,17 @@ _RULE_SPECS = (
         severity=Severity.MEDIUM,
     ),
     SarifRule(
+        kind="config_changed",
+        name="ConfigChanged",
+        title="Launch configuration changed",
+        description=(
+            "The server's launch configuration hash changed (for example HTTP header "
+            "keys) without changing the executable or URL."
+        ),
+        help_anchor="launch-definition-change",
+        severity=Severity.MEDIUM,
+    ),
+    SarifRule(
         kind="artifact_changed",
         name="ArtifactChanged",
         title="Artifact identity or digest changed",
@@ -417,6 +428,57 @@ _RULE_SPECS = (
         ),
         help_anchor="limits-of-capability-inference",
         severity=Severity.LOW,
+    ),
+    SarifRule(
+        kind="skill_changed",
+        name="SkillChanged",
+        title="Agent skill files changed",
+        description=(
+            "The skill directory hash changed since the pin: SKILL.md or a file in "
+            "scripts/ or references/ was modified."
+        ),
+        help_anchor="agent-skills-are-monitored",
+        severity=Severity.HIGH,
+    ),
+    SarifRule(
+        kind="skill_metadata_changed",
+        name="SkillMetadataChanged",
+        title="Agent skill metadata changed",
+        description="A SKILL.md frontmatter field such as name or description changed.",
+        help_anchor="agent-skills-are-monitored",
+        severity=Severity.MEDIUM,
+    ),
+    SarifRule(
+        kind="skill_missing",
+        name="SkillMissing",
+        title="Pinned agent skill is no longer present",
+        description="A pinned skill directory was removed from disk.",
+        help_anchor="agent-skills-are-monitored",
+        severity=Severity.MEDIUM,
+    ),
+    SarifRule(
+        kind="skill_unverifiable",
+        name="SkillUnverifiable",
+        title="Agent skill could not be verified",
+        description="The skill directory could not be read; drift cannot be ruled out.",
+        help_anchor="agent-skills-are-monitored",
+        severity=Severity.MEDIUM,
+    ),
+    SarifRule(
+        kind="skill_new",
+        name="SkillNew",
+        title="Agent skill has no pin",
+        description="A skill was discovered but never pinned; there is no baseline yet.",
+        help_anchor="agent-skills-are-monitored",
+        severity=Severity.INFO,
+    ),
+    SarifRule(
+        kind="skill_unsupported",
+        name="SkillUnsupported",
+        title="Agent skill source is unsupported",
+        description="A skill source needs a parser that is not bundled (for example YAML).",
+        help_anchor="agent-skills-are-monitored",
+        severity=Severity.INFO,
     ),
 )
 

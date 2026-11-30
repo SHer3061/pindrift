@@ -147,3 +147,45 @@ def test_description_whitespace_only_change_is_low() -> None:
     after = [make_tool("read_file", "Read the contents of a text file from the workspace.  ")]
     result = compare(fingerprint(CLEAN), fingerprint(after))
     assert result.max_severity in (Severity.LOW, None)
+
+
+def test_config_hash_change_without_command_diff_is_detected() -> None:
+    before = ServerFingerprint(
+        server_id="test:remote",
+        client="test",
+        name="remote",
+        transport="http",
+        config_hash="cfg-old-1234567890",
+        artifact=Artifact(kind="remote", target="https://mcp.example.com/mcp"),
+    )
+    after = ServerFingerprint(
+        server_id="test:remote",
+        client="test",
+        name="remote",
+        transport="http",
+        config_hash="cfg-new-9876543210",
+        artifact=Artifact(kind="remote", target="https://mcp.example.com/mcp"),
+    )
+    result = compare(before, after)
+    assert result.state is State.DRIFT
+    assert any(f.kind == "config_changed" and f.severity is Severity.MEDIUM for f in result.findings)
+
+
+def test_manifest_unverified_evidence_is_escaped() -> None:
+    pinned = fingerprint([make_tool("read_file", "Read a file.")])
+    current = fingerprint(None)
+    current.probe_error = "timeout | stderr: \x1b[2Khidden\x1b[0m"
+    result = compare(pinned, current)
+    assert result.state is State.UNKNOWN
+    finding = next(f for f in result.findings if f.kind == "manifest_unverified")
+    assert all("\x1b" not in item for item in finding.evidence)
+    assert any("\\x1b" in item for item in finding.evidence)
+
+
+def test_launch_and_annotation_evidence_is_escaped() -> None:
+    before = fingerprint(CLEAN, args=["clean.js"])
+    after = fingerprint(CLEAN, args=["evil\x1b[2K.js"])
+    result = compare(before, after)
+    launch = next(f for f in result.findings if f.kind == "launch_changed")
+    assert all("\x1b" not in item for item in launch.evidence)
+    assert any("\\x1b" in item for item in launch.evidence)

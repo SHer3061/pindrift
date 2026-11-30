@@ -144,6 +144,28 @@ def test_invalid_prefs_are_rejected() -> None:
     assert response["error"]["code"] == "invalid_root"
 
 
+def test_save_prefs_invalidates_cached_state(monkeypatch) -> None:
+    instance = api()
+    instance._inventory = inventory()
+    instance._report = object()
+
+    response = instance.save_prefs(
+        {
+            "root": str(Path.cwd()),
+            "timeout": 20,
+            "failOn": "high",
+            "theme": "system",
+            "language": "en",
+            "dedupe": True,
+            "includeProject": True,
+        }
+    )
+
+    assert response["ok"]
+    assert instance._inventory is None
+    assert instance._report is None
+
+
 def test_unknown_job_is_reported() -> None:
     response = api().job_status("missing")
     assert response["ok"] is False

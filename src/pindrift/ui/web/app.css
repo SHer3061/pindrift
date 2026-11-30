@@ -77,10 +77,8 @@ code, pre { font-family: var(--mono); }
 }
 .brand { display: flex; gap: 10px; align-items: center; padding: 8px 10px 20px; }
 .brand-mark {
-  width: 30px; height: 30px; border-radius: 9px;
-  background: var(--accent); color: var(--accent-fg);
-  display: grid; place-items: center;
-  font-weight: 700; font-size: 17px; letter-spacing: -0.04em;
+  width: 32px; height: 32px; flex: 0 0 auto;
+  object-fit: contain;
 }
 .brand-name { font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
 .brand-sub { font-size: 11px; color: var(--muted); margin-top: 1px; }
@@ -157,6 +155,9 @@ code, pre { font-family: var(--mono); }
 .hero h1 { margin: 9px 0 8px; font-size: 28px; line-height: 1.2; letter-spacing: -0.035em; font-weight: 650; }
 .hero-copy { margin: 0 auto; max-width: 560px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .hero-actions { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
+
+.help-btn { width: 32px; padding: 0; justify-content: center; font-weight: 700; }
+.skills-summary { font-size: 12px; margin-top: 10px; }
 
 .metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .metric {
@@ -343,6 +344,14 @@ td.path-cell { color: var(--muted); overflow: hidden; text-overflow: ellipsis; w
 .modal-copy { color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 8px; white-space: pre-wrap; }
 .modal-list { margin: 12px 0 0; padding: 0 0 0 18px; color: var(--text); font-size: 12px; line-height: 1.7; max-height: 180px; overflow: auto; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.help-modal { max-width: 560px; }
+.help-section-title { margin-top: 16px; font-size: 12px; font-weight: 650; }
+.help-steps { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.help-step { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.help-rows { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.help-row { display: flex; gap: 10px; align-items: baseline; }
+.help-row-name { flex: 0 0 96px; font-size: 12px; font-weight: 600; }
+.help-row-copy { color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 .modal-form { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
 .modal-form label { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--muted); }
 .modal-form .path-row { display: flex; gap: 6px; }
