@@ -195,6 +195,22 @@ def test_fail_on_critical_allows_high_severity_drift(
     assert stdout == ""
 
 
+def test_hook_escapes_control_characters_in_warnings(
+    tmp_path: Path, fixture_server: Path, python_exe: str
+) -> None:
+    workspace, _, _ = setup_server(tmp_path, fixture_server, python_exe)
+    payload = mcp_payload(workspace)
+    # The resolved server name reaches stderr verbatim in an "unverified" warning.
+    payload["tool_name"] = "mcp__demo\x1bfs__read_file"
+
+    code, stdout, stderr = call_hook(payload)
+
+    assert code == hook.EXIT_ALLOW
+    assert stdout == ""
+    assert "\x1b" not in stderr
+    assert "\\x1b" in stderr
+
+
 def test_cli_wires_hook_to_stdin_and_exit_code(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

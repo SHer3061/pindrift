@@ -82,3 +82,25 @@ def test_build_without_tools_has_no_manifest() -> None:
     fp = build(make_spec())
     assert fp.tools is None
     assert fp.tools_hash is None
+
+
+def test_malformed_pin_data_is_tolerated() -> None:
+    from pindrift.models import Artifact, ServerFingerprint, ToolManifest
+
+    tool = ToolManifest.from_dict(
+        {"name": "x", "inputSchema": ["not", "a", "dict"], "annotations": "bad"}
+    )
+    assert tool.input_schema == {}
+    assert tool.annotations == {}
+    assert tool.schema_properties() == []
+
+    artifact = Artifact.from_dict({"files": "not-a-number", "sha256": 42})
+    assert artifact.files == 0
+    assert artifact.sha256 is None
+
+    fingerprint = ServerFingerprint.from_dict(
+        {"server_id": "x", "clients": "not-a-list", "tools": {"not": "a list"}}
+    )
+    assert fingerprint.clients == []
+    assert fingerprint.args == []
+    assert fingerprint.tools is None

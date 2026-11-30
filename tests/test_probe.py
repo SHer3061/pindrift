@@ -62,3 +62,28 @@ def test_remote_transport_is_not_probed() -> None:
     tools, error = probe_spec(spec, timeout=5)
     assert tools is None
     assert error and "stdio" in error
+
+
+def test_probe_stops_on_infinite_pagination(tmp_path: Path, python_exe: str) -> None:
+    script = tmp_path / "loop_server.py"
+    script.write_text(
+        "import json, sys\n"
+        "for line in sys.stdin:\n"
+        "    msg = json.loads(line)\n"
+        "    if msg.get('method') == 'initialize':\n"
+        "        print(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': {}}), flush=True)\n"
+        "    elif msg.get('method') == 'tools/list':\n"
+        "        print(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'tools': [], 'nextCursor': 'next'}}), flush=True)\n",
+        encoding="utf-8",
+    )
+    spec = ServerSpec(
+        client="test",
+        name="looper",
+        transport="stdio",
+        command=python_exe,
+        args=[str(script)],
+        source_path=str(tmp_path / "config.json"),
+    )
+    tools, error = probe_spec(spec, timeout=10)
+    assert tools is None
+    assert error and "exceeded" in error

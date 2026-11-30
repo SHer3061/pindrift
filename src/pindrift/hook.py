@@ -26,7 +26,7 @@ from typing import Any, TextIO
 from . import service, store
 from .differ import compare, visible
 from .discover import ServerSpec
-from .models import Finding, Severity, severity_at_least
+from .models import Finding, ServerFingerprint, Severity, severity_at_least
 from .probe import DEFAULT_TIMEOUT
 
 EXIT_ALLOW = 0
@@ -162,11 +162,11 @@ def _format_denial(payload: HookPayload, server_id: str, reasons: list[str]) -> 
 
 def _evaluate_spec(
     spec: ServerSpec,
+    pin: ServerFingerprint | None,
     fail_on: Severity,
     timeout: float,
     warnings: list[str],
 ) -> list[str]:
-    pin = store.get(spec.server_id)
     if pin is None:
         warnings.append(f"{spec.server_id} has no pin; this call was not verified")
         return []
@@ -177,7 +177,7 @@ def _evaluate_spec(
     result = compare(pin, current)
 
     if current.tools is None:
-        detail = current.probe_error or "probe unavailable"
+        detail = visible(current.probe_error or "probe unavailable")
         if pin.tools is None:
             warnings.append(
                 f"{spec.server_id} has no pinned manifest and none could be captured "
@@ -239,7 +239,8 @@ def evaluate(
 
     reasons: list[str] = []
     for spec in candidates:
-        reasons.extend(_evaluate_spec(spec, fail_on, timeout, warnings))
+        pin = store.from_payload(baseline, spec.server_id)
+        reasons.extend(_evaluate_spec(spec, pin, fail_on, timeout, warnings))
 
     if reasons:
         server_id = candidates[0].server_id
@@ -265,7 +266,7 @@ def run_hook(
     try:
         payload = parse_text(stream.read(), host=host, root=root)
     except HookInputError as exc:
-        print(f"pindrift hook: malformed input: {exc}", file=stderr)
+        print(f"pindrift hook: malformed input: {visible(str(exc))}", file=stderr)
         return EXIT_MALFORMED
 
     decision = evaluate(
@@ -275,7 +276,7 @@ def run_hook(
         include_project=include_project,
     )
     for warning in decision.warnings:
-        print(f"pindrift hook: warning: {warning}", file=stderr)
+        print(f"pindrift hook: warning: {visible(warning)}", file=stderr)
     if decision.reason:
-        print(decision.reason, file=stdout)
+        print(visible(decision.reason), file=stdout)
     return decision.code

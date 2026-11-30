@@ -125,7 +125,13 @@ def ensure_key(*, force: bool = False) -> tuple[bytes, Path | None, bool]:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     key = secrets.token_bytes(KEY_BYTES)
-    path.write_text(key.hex() + "\n", encoding="utf-8")
+    # Create with 0600 from the start. chmod after write_text leaves a window where
+    # the key is readable under the process umask on POSIX systems.
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(key.hex() + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
     try:
         os.chmod(path, 0o600)
     except OSError:

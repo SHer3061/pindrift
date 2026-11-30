@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -141,6 +142,24 @@ def test_writing_without_a_key_drops_a_stale_signature(
     store.put(make_fingerprint(description="second"), reason="test")
 
     assert "signature" not in store.load()
+
+
+def test_key_file_is_created_with_private_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    original_open = os.open
+    modes: list[int] = []
+
+    def spy_open(file, flags, mode=0o777, *args, **kwargs):
+        modes.append(mode)
+        return original_open(file, flags, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", spy_open)
+
+    _, path, created = trust.ensure_key()
+
+    assert created
+    assert path is not None and path.is_file()
+    assert 0o600 in modes
+    assert trust.load_key() is not None
 
 
 def test_short_environment_key_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:

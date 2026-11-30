@@ -18,6 +18,7 @@ import json
 import shutil
 from pathlib import Path
 
+from .detect import redact_url
 from .discover import ServerSpec
 from .models import Artifact, ServerFingerprint, ToolManifest
 
@@ -90,7 +91,7 @@ def identify_artifact(spec: ServerSpec) -> Artifact:
     if spec.url:
         return Artifact(
             kind="remote",
-            target=spec.url,
+            target=redact_url(spec.url),
             note="remote endpoint, content cannot be pinned locally",
         )
 
@@ -162,7 +163,7 @@ def hash_config(spec: ServerSpec) -> str:
         "env_keys": spec.env_keys,
         "headers_keys": spec.headers_keys,
         "transport": spec.transport,
-        "url": spec.url,
+        "url": redact_url(spec.url) if spec.url else None,
     }
     blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()

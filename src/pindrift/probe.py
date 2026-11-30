@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +64,17 @@ def _reader(stream: Any, sink: queue.Queue[Any]) -> None:
         sink.put(exc)
     finally:
         sink.put(None)
+
+
+def _drain_stderr(stream: Any, tail: deque[str]) -> None:
+    """Drain stderr continuously so a chatty server cannot deadlock on a full pipe."""
+    try:
+        for line in iter(stream.readline, ""):
+            stripped = line.strip()
+            if stripped:
+                tail.append(stripped)
+    except Exception:  # noqa: BLE001, S110 - best-effort diagnostic capture
+        pass
 
 
 def _rpc(request_id: int, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -114,8 +126,13 @@ def probe_spec(
         return None, f"failed to start: {exc}"
 
     sink: queue.Queue[Any] = queue.Queue()
+    stderr_tail: deque[str] = deque(maxlen=20)
     watcher = threading.Thread(target=_reader, args=(proc.stdout, sink), daemon=True)
     watcher.start()
+    stderr_watcher = threading.Thread(
+        target=_drain_stderr, args=(proc.stderr, stderr_tail), daemon=True
+    )
+    stderr_watcher.start()
 
     deadline = time.monotonic() + timeout
     tools: list[ToolManifest] | None = None
@@ -142,6 +159,7 @@ def probe_spec(
         proc.stdin.flush()
 
         next_id = 3
+        pages = 1
         cursor: str | None = None
         collected: list[ToolManifest] = []
         awaiting: set[int] = {2}
@@ -171,9 +189,13 @@ def probe_spec(
                 continue
             if not isinstance(message, dict):
                 continue
-            if message.get("id") not in awaiting:
+            msg_id = message.get("id")
+            if msg_id == 1 and "error" in message:
+                error = f"server error: {message['error']}"
+                break
+            if msg_id not in awaiting:
                 continue
-            awaiting.discard(message["id"])
+            awaiting.discard(msg_id)
 
             if "error" in message:
                 error = f"server error: {message['error']}"
@@ -188,12 +210,16 @@ def probe_spec(
                     collected.append(ToolManifest.from_mcp(item))
 
             cursor = result.get("nextCursor")
-            if cursor and len(awaiting) < MAX_PAGES:
+            if cursor:
+                if pages >= MAX_PAGES:
+                    error = f"tool manifest exceeded {MAX_PAGES} pages"
+                    break
                 assert proc.stdin is not None
                 proc.stdin.write(json.dumps(_rpc(next_id, "tools/list", {"cursor": cursor})) + "\n")
                 proc.stdin.flush()
                 awaiting.add(next_id)
                 next_id += 1
+                pages += 1
 
         if error is None:
             tools = collected
@@ -212,15 +238,10 @@ def probe_spec(
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:  # pragma: no cover
                 pass
+        stderr_watcher.join(timeout=0.5)
 
-    if error and tools is None and proc.stderr is not None:
-        try:
-            stderr = proc.stderr.read() or ""
-        except (OSError, ValueError):
-            stderr = ""
-        stderr = stderr.strip()
-        if stderr:
-            error = f"{error} | stderr: {stderr.splitlines()[-1][:200]}"
+    if error and tools is None and stderr_tail:
+        error = f"{error} | stderr: {stderr_tail[-1][:200]}"
 
     return tools, error
 

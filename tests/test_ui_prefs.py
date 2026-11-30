@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from pindrift.ui import prefs
@@ -47,3 +48,15 @@ def test_saved_file_is_valid_json() -> None:
     prefs.save({"theme": "light"})
     payload = json.loads(prefs.prefs_path().read_text(encoding="utf-8"))
     assert payload["theme"] == "light"
+
+
+def test_non_finite_timeout_is_ignored() -> None:
+    saved = prefs.save({"timeout": float("nan")})
+    assert math.isfinite(saved["timeout"])
+
+
+def test_nan_in_prefs_file_is_ignored() -> None:
+    path = prefs.prefs_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"timeout": NaN}', encoding="utf-8")
+    assert math.isfinite(prefs.load()["timeout"])

@@ -6,6 +6,7 @@ Only presentation choices live here. No pins, no secrets, no probe results.
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -50,7 +51,11 @@ def sanitise(payload: Any, fallback: dict[str, Any] | None = None) -> dict[str, 
     if isinstance(payload.get("dedupe"), bool):
         base["dedupe"] = payload["dedupe"]
     timeout = payload.get("timeout")
-    if isinstance(timeout, (int, float)) and not isinstance(timeout, bool):
+    if (
+        isinstance(timeout, (int, float))
+        and not isinstance(timeout, bool)
+        and math.isfinite(timeout)
+    ):
         base["timeout"] = min(max(float(timeout), 1.0), 300.0)
     fail_on = payload.get("failOn")
     if fail_on in {severity.value for severity in Severity}:
