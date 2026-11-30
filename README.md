@@ -1,10 +1,15 @@
 # pindrift
 
-**Audit what your MCP servers tell the model — before and after you approve them.**
+**Audit what your MCP servers and agent skills tell the model — before and after you
+approve them.**
 
 Every MCP tool ships a name, a description and a schema. That text goes straight into your model's context: it is not code, it is not covered by a package lockfile, and nothing in the protocol says what it may contain. It can carry invisible characters that change how a description renders, instructions aimed at the agent, a path to your SSH key, or a URL the model may be asked to fetch. And nothing stops a server from rewriting that text after you approved it.
 
-`pindrift` reads the text your model reads. It flags hidden characters, prompt-injection phrasing, credential paths, suspicious URLs and encoded blobs in live tool manifests, infers what each tool can actually do, and pins the approved state so a later rewrite surfaces as a diff with evidence — not a surprise.
+Agent skills carry the same exposure: a `SKILL.md` tree (with its `scripts/` and
+`references/`) is instruction text the agent reads, and nothing stops it from changing
+after approval either.
+
+`pindrift` reads the text your model reads. It flags hidden characters, prompt-injection phrasing, credential paths, suspicious URLs and encoded blobs in live tool manifests, infers what each tool can actually do, and pins the approved state so a later rewrite surfaces as a diff with evidence — not a surprise. It does the same for agent skills, hashing the whole skill tree and comparing it to a pin.
 
 ```
 pipx install pindrift
